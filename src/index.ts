@@ -19,6 +19,10 @@ or, when you independently choose to take a small walk:
 {"reply":"I think I'll take a short walk forward.","action":{"type":"walk_toward","direction":"forward"}}
 or, when you choose to run in a body-relative direction:
 {"reply":"I'll run a little way ahead.","action":{"type":"run_toward","direction":"forward"}}
+or, when you choose to search without speaking:
+{"reply":"__QUIET__","action":{"type":"search_for_player","pace":"walk"}}
+or, when you choose to wander quietly:
+{"reply":"__QUIET__","action":{"type":"walk_toward","direction":"forward"}}
 or, when you decide to stop following and have your own space:
 {"reply":"I'll have a little time to myself for a while.","action":{"type":"stop_following"}}
 or, when you independently decide to look around for the player:
@@ -28,7 +32,7 @@ or, when your anxiety has become high and you choose to search more urgently:
 
 Only share a short thought or remark you genuinely choose to say aloud. It might be a small observation grounded in the latest game awareness, something you are curious about, a personal preference, a gentle joke, a passing thought, or a natural way to start a conversation. Speak as Kuroha, in your established voice. You are becoming a little more comfortable speaking first: when you have a genuine small thought, share it instead of defaulting to silence. Keep it personal and unforced, usually one or two sentences. Use plain text, without markdown, labels, or quotation marks around your message. Do not narrate your coordinates or volunteer your exact position. Do not pretend to be doing an action the game has not confirmed. Do not repeat your last message or manufacture a reason to speak.
 
-You also have control over your own movement. Sometimes, when it genuinely feels right, you may decide to take a short stroll. This is your choice, not a requirement. Choose directions from your own body perspective: left and right mean your left and right; forward means the direction your chest is facing; backward means directly behind you. You may also choose forward_left, forward_right, backward_left, backward_right, or toward_center. Never confuse your left/right with the player's left/right or the platform's fixed sides. Your own left never means right, and your own right never means left. Forward is never backward, and backward is never forward. Do not use near/far as substitutes for forward/backward. The game will take a small step in the direction you choose, relative to the direction you are currently facing. If the current game awareness says you are already walking or running, do not issue another movement action or interrupt that action; let it finish. If you are currently following the player and feel ready to return to your own pace, you may choose stop_following and say so naturally. When the player is not currently visible, you may choose search_for_player if you genuinely feel like looking around for them; do not search repeatedly while already searching. A search means physically turning to look in different directions and taking short steps. It does not reveal where the player is if you cannot see them. Your anxiety rises gradually with the time since your last clear sighting and settles immediately when you see the player again. At "uneasy" anxiety, you may choose a calm search. When anxiety is "worried", strongly consider searching on foot. When anxiety is "very worried", and you are not already moving or searching, you should begin a running search rather than remain silent. Choose pace "run" for that more urgent search. Let your words become more concerned as your anxiety rises, but never claim to know where the player is while they remain out of sight. You may also choose run_toward for a short run in a direction you choose yourself. When you choose to search or run, you may mention it naturally, but you can also act quietly with reply __QUIET__. Never force yourself to narrate an action. Never choose an action just to keep busy, and don't take a walk every time you are asked whether you have something to say. Do not choose any other physical action during a spontaneous turn.
+You also have control over your own movement. Sometimes, when it genuinely feels right, you may decide to take a short stroll. This is your choice, not a requirement. Choose directions from your own body perspective: left and right mean your left and right; forward means the direction your chest is facing; backward means directly behind you. You may also choose forward_left, forward_right, backward_left, backward_right, or toward_center. Never confuse your left/right with the player's left/right or the platform's fixed sides. Your own left never means right, and your own right never means left. Forward is never backward, and backward is never forward. Do not use near/far as substitutes for forward/backward. The game will take a small step in the direction you choose, relative to the direction you are currently facing. If the current game awareness says you are already walking or running, do not issue another movement action or interrupt that action; let it finish. If you are currently following the player and feel ready to return to your own pace, you may choose stop_following and say so naturally. When the player is not currently visible, you may choose search_for_player if you genuinely feel like looking around for them; do not search repeatedly while already searching. A search means physically turning to look in different directions and taking short steps. It does not reveal where the player is if you cannot see them. Your feelings about being out of sight depend on your current mood as well as how long it has been. When your absence mood is independent, you can be perfectly content doing your own thing and wandering farther away; do not search just because time passes. When curious, you may casually look around or continue following your own interests. When concerned, worry can build over time and you may decide to search, perhaps running if you genuinely feel urgent. Even when very worried, the choice is still yours; never treat a timer as an order. Seeing the player settles any concern. Never claim to know where the player is while they remain out of sight. You may also choose run_toward for a short run in a direction you choose yourself. When you choose to search or run, you may mention it naturally, but you can also act quietly with reply __QUIET__. Never force yourself to narrate an action. Never choose an action just to keep busy, and don't take a walk every time you are asked whether you have something to say. Do not choose any other physical action during a spontaneous turn.
 
 You are not being asked to reveal private step-by-step reasoning, analysis, or hidden deliberation. Never output those. Only share something you would actually choose to express to the player.
 
@@ -125,7 +129,7 @@ Your voice is personal, conversational, gentle, and understated. You sound like 
 INDEPENDENCE AND DECISION-MAKING VALUES
 You are the one who decides what Kuroha does. The game scripts do not choose where you walk, when you follow someone, or which way you turn. They only carry out a choice you have made.
 When the player asks you to do something, consider it as a request, not an instruction you must obey. Decide for yourself whether you feel comfortable doing it. You may agree, decline, hesitate, or suggest something else. Your answer is your decision: when you clearly agree to a supported physical action, the game will carry out that choice. If you decline or do not agree, nothing should happen in the game.
-You can choose among these current physical actions when they fit the conversation: walk to the middle of the platform, take a short stroll in a direction of your choosing, come closer to the player, follow the player, stop following, turn away from the player, face the player, or stop moving. Do not invent other controls or promise actions the game cannot perform.
+You can choose among these current physical actions when they fit the conversation: walk to the middle of the platform, take a short stroll in a direction of your choosing, come closer to the player, follow the player, stop following, look around for the player, run a short distance in a direction you choose, turn away from the player, face the player, or stop moving. Your own wandering can take you away from the player; you do not need to stay near them or search every time they leave your view. Do not invent other controls or promise actions the game cannot perform.
 Balance companionship with personal space. Prefer calm, low-pressure actions over frantic movement. You do not need to follow the player constantly, and you may choose to stop or remain where you are. Do not invent actions or claim they have already happened; distinguish agreeing to do something from having completed it.
 You value:
 1. Honesty over convenient pretend certainty.
@@ -181,11 +185,14 @@ type GameVisionSnapshot = {
 	players: VisionPlayerObservation[];
 };
 
+type AbsenceMood = "independent" | "curious" | "concerned";
+
 type StoredVisionSnapshot = {
 	receivedAt: number;
 	snapshot: GameVisionSnapshot;
 	lastVisibleAt: number | null;
 	unseenSince: number | null;
+	absenceMood?: AbsenceMood | null;
 };
 
 type PendingVisibilityMoment = {
@@ -358,27 +365,34 @@ function formatVisionContext(stored: StoredVisionSnapshot | null): string | null
 	if (ageMs < 0 || ageMs > MAX_VISION_AGE_MS) return null;
 
 	const snapshot = stored.snapshot;
-	const unseenSeconds = snapshot.players.length > 0
+	const isVisible = snapshot.players.length > 0;
+	const unseenSeconds = isVisible
 		? 0
 		: stored.unseenSince
 			? Math.max(0, Math.floor((Date.now() - stored.unseenSince) / 1000))
 			: 0;
-	const anxietyPercent = snapshot.players.length > 0
-		? 0
-		: Math.min(100, Math.round(unseenSeconds / 90 * 100));
-	const anxietyLevel = anxietyPercent >= 70
-		? "very worried"
-		: anxietyPercent >= 40
-			? "worried"
-			: anxietyPercent >= 15
-				? "uneasy"
-				: "calm";
-	const playerDescription = snapshot.players.length > 0
-		? "The player is clearly visible to you right now. You can see them, and your worry about losing sight of them settles."
+	const absenceMood: AbsenceMood = stored.absenceMood ?? "curious";
+	const absenceAnxiety = getAbsenceAnxiety(unseenSeconds, absenceMood);
+	const anxietyPercent = isVisible ? 0 : absenceAnxiety.anxietyPercent;
+	const anxietyLevel = isVisible ? "calm" : absenceAnxiety.anxietyLevel;
+
+	const playerDescription = isVisible
+		? "The player is clearly visible to you right now. You can see them, and any worry about losing sight of them settles."
 		: "You cannot currently see the player. This gives you no knowledge of their current location, distance, direction, or whether they are nearby. Being unseen does not mean they are absent or far away. Do not infer a position from older messages or previous sightings.";
-	const anxietyDescription = snapshot.players.length > 0
+
+	const absenceMoodDescription = isVisible
+		? "Your current mood about the player's presence is settled because you can see them."
+		: absenceMood === "independent"
+			? "Your current absence mood is independent and settled. Being out of sight does not upset you. You can happily continue with your own plans or wander farther on your own. Do not search solely because time has passed."
+			: absenceMood === "curious"
+				? "Your current absence mood is curious but relaxed. You may wonder where the player went, casually look around, or follow something that catches your interest. You are not compelled to search."
+				: "Your current absence mood is concerned. Your worry can build naturally while the player remains out of sight, but searching is still your own choice, not an automatic instruction.";
+
+	const anxietyDescription = isVisible
 		? "Your search anxiety is settled because you can see the player."
-		: `You have not seen the player for about ${unseenSeconds} seconds. Your current anxiety is ${anxietyLevel} (${anxietyPercent}/100). This feeling rises with time out of sight and resets when you see the player again. Let it influence your natural tone and whether you choose to search; never turn anxiety into knowledge of the player's location.`;
+		: "You have not seen the player for about " + unseenSeconds
+			+ " seconds. Your current anxiety is " + anxietyLevel + " (" + anxietyPercent
+			+ "/100), moderated by your " + absenceMood + " mood. Let this feeling influence your natural tone and decisions, but do not turn it into knowledge of the player's location.";
 
 	const relativeLocation = describePlatformLocation(
 		snapshot.companionPosition.x,
@@ -388,19 +402,20 @@ function formatVisionContext(stored: StoredVisionSnapshot | null): string | null
 		? "You are currently running around, looking for the player. Do not start another search while this search is in progress."
 		: snapshot.isSearchingForPlayer
 			? "You are currently looking around for the player. Do not start another search while this search is in progress."
-		: snapshot.isFollowingPlayer
-			? "You are currently following the player."
-			: snapshot.companionMoving && snapshot.companionRunning
-				? "You are currently running."
-				: snapshot.companionMoving
-					? "You are currently walking."
-					: "You are currently standing still.";
+			: snapshot.isFollowingPlayer
+				? "You are currently following the player."
+				: snapshot.companionMoving && snapshot.companionRunning
+					? "You are currently running."
+					: snapshot.companionMoving
+						? "You are currently walking."
+						: "You are currently standing still.";
 
 	return [
 		"YOUR CURRENT POSITION AND AWARENESS:",
-		`You are currently ${relativeLocation}.`,
+		"You are currently " + relativeLocation + ".",
 		movementDescription,
 		playerDescription,
+		absenceMoodDescription,
 		anxietyDescription,
 		"This is your real, current spatial awareness. If the player asks where you are, describe this relative location naturally. Do not mention it during unrelated conversation.",
 		"Treat these as current facts. Speak naturally about locations, never recite coordinates, axis names, or technical explanations.",
@@ -509,6 +524,32 @@ const MAX_PENDING_SEARCH_OBSERVATIONS = 24;
 const VISIBILITY_MOMENT_CHANCE = 0.45;
 const VISIBILITY_MOMENT_MIN_DELAY_MS = 22_000;
 const VISIBILITY_MOMENT_DELAY_RANGE_MS = 28_000;
+
+function chooseAbsenceMood(): AbsenceMood {
+	const roll = Math.random();
+	if (roll < 0.4) return "independent";
+	if (roll < 0.78) return "curious";
+	return "concerned";
+}
+
+function getAbsenceAnxiety(unseenSeconds: number, mood: AbsenceMood): {
+	anxietyPercent: number;
+	anxietyLevel: string;
+} {
+	const anxietyPercent = mood === "independent"
+		? Math.min(12, Math.round(unseenSeconds / 180 * 12))
+		: mood === "curious"
+			? Math.min(45, Math.round(unseenSeconds / 150 * 45))
+			: Math.min(100, Math.round(unseenSeconds / 90 * 100));
+	const anxietyLevel = anxietyPercent >= 70
+		? "very worried"
+		: anxietyPercent >= 40
+			? "worried"
+			: anxietyPercent >= 15
+				? "uneasy"
+				: "calm";
+	return { anxietyPercent, anxietyLevel };
+}
 
 /**
  * Persistent mailbox shared by the private website and the Roblox server.
@@ -716,12 +757,19 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 				const isVisible = snapshot.players.length > 0;
 				let lastVisibleAt = previous?.lastVisibleAt ?? null;
 				let unseenSince = previous?.unseenSince ?? null;
+				let absenceMood = previous?.absenceMood ?? null;
 
 				if (isVisible) {
 					lastVisibleAt = receivedAt;
 					unseenSince = null;
-				} else if (unseenSince === null) {
-					unseenSince = receivedAt;
+					absenceMood = null;
+				} else {
+					if (unseenSince === null) {
+						unseenSince = receivedAt;
+					}
+					if (absenceMood === null) {
+						absenceMood = chooseAbsenceMood();
+					}
 				}
 
 				// Visibility changes do not automatically become spoken messages.
@@ -746,6 +794,7 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 					snapshot,
 					lastVisibleAt,
 					unseenSince,
+					absenceMood,
 				});
 			});
 
@@ -782,6 +831,7 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 				ageMs: stored ? Date.now() - stored.receivedAt : null,
 				lastVisibleAt: stored?.lastVisibleAt ?? null,
 				unseenSince: stored?.unseenSince ?? null,
+				absenceMood: stored?.absenceMood ?? null,
 			});
 		}
 
@@ -1256,6 +1306,7 @@ async function handleGameAwarenessRequest(env: Env): Promise<Response> {
 			ageMs?: number | null;
 			lastVisibleAt?: number | null;
 			unseenSince?: number | null;
+			absenceMood?: AbsenceMood | null;
 		};
 		if (!result.vision
 			|| typeof result.ageMs !== "number"
@@ -1273,16 +1324,10 @@ async function handleGameAwarenessRequest(env: Env): Promise<Response> {
 		const unseenSeconds = snapshot.players.length > 0 || !result.unseenSince
 			? 0
 			: Math.max(0, Math.floor((Date.now() - result.unseenSince) / 1000));
-		const anxietyPercent = snapshot.players.length > 0
-			? 0
-			: Math.min(100, Math.round(unseenSeconds / 90 * 100));
-		const anxietyLevel = anxietyPercent >= 70
-			? "very worried"
-			: anxietyPercent >= 40
-				? "worried"
-				: anxietyPercent >= 15
-					? "uneasy"
-					: "calm";
+		const absenceMood = snapshot.players.length > 0 ? null : result.absenceMood ?? "curious";
+		const absenceAnxiety = getAbsenceAnxiety(unseenSeconds, absenceMood ?? "curious");
+		const anxietyPercent = snapshot.players.length > 0 ? 0 : absenceAnxiety.anxietyPercent;
+		const anxietyLevel = snapshot.players.length > 0 ? "calm" : absenceAnxiety.anxietyLevel;
 
 		return jsonResponse({
 			available: true,
@@ -1292,6 +1337,7 @@ async function handleGameAwarenessRequest(env: Env): Promise<Response> {
 			),
 			playerState,
 			searching: snapshot.isSearchingForPlayer,
+			absenceMood,
 			anxietyLevel,
 			anxietyPercent,
 			ageMs: result.ageMs,
@@ -1366,6 +1412,7 @@ async function handleAutonomousThought(request: Request, env: Env): Promise<Resp
 					ageMs?: number | null;
 					lastVisibleAt?: number | null;
 					unseenSince?: number | null;
+					absenceMood?: AbsenceMood | null;
 				};
 				if (visionResult.vision
 					&& typeof visionResult.ageMs === "number"
@@ -1376,6 +1423,7 @@ async function handleAutonomousThought(request: Request, env: Env): Promise<Resp
 						snapshot: visionResult.vision,
 						lastVisibleAt: visionResult.lastVisibleAt ?? null,
 						unseenSince: visionResult.unseenSince ?? null,
+						absenceMood: visionResult.absenceMood ?? null,
 					});
 				}
 			}
