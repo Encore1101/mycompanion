@@ -584,17 +584,49 @@ async function handleVisionFrameRequest(request: Request, env: Env): Promise<Res
 			temperature: 0.2,
 		}) as unknown as {
 			caption?: unknown;
+			description?: unknown;
 			answer?: unknown;
+			response?: unknown;
+			result?: unknown;
+			output?: unknown;
 		};
 
-		const caption = typeof result.caption === "string" && result.caption.trim().length > 0
-			? result.caption.trim()
-			: typeof result.answer === "string" && result.answer.trim().length > 0
-				? result.answer.trim()
-				: null;
+		const nestedResult = result.result && typeof result.result === "object"
+			? result.result as Record<string, unknown>
+			: null;
+		const nestedOutput = result.output && typeof result.output === "object"
+			? result.output as Record<string, unknown>
+			: null;
+		const captionCandidates = [
+			result.caption,
+			result.description,
+			result.answer,
+			result.response,
+			nestedResult?.caption,
+			nestedResult?.description,
+			nestedResult?.answer,
+			nestedOutput?.caption,
+			nestedOutput?.description,
+			nestedOutput?.answer,
+		];
+		const caption = captionCandidates.find(
+			(value): value is string => typeof value === "string" && value.trim().length > 0,
+		)?.trim() ?? null;
 		if (!caption) {
-			console.error("Vision model returned no caption.");
-			return jsonResponse({ error: "Kuroha received the image, but its visual description was empty." }, 502);
+			const outputKeys = Object.keys(result);
+			const nestedKeys = [
+				...(nestedResult ? Object.keys(nestedResult).map((key) => "result." + key) : []),
+				...(nestedOutput ? Object.keys(nestedOutput).map((key) => "output." + key) : []),
+			];
+			console.error("Vision model returned no recognized caption text.", {
+				outputKeys,
+				nestedKeys,
+				finishReason: typeof result.finish_reason === "string" ? result.finish_reason : null,
+			});
+			return jsonResponse({
+				error: "The vision model responded, but its text field was not recognized.",
+				debug: { outputKeys, nestedKeys },
+			}, 502);
 		}
 
 		const mailboxId = env.COMPANION_BRIDGE.idFromName("kuroha-main");
@@ -704,11 +736,38 @@ async function handleCompanionRequest(request: Request, env: Env): Promise<Respo
 						temperature: 0.1,
 					}) as unknown as {
 						answer?: unknown;
+						response?: unknown;
+						description?: unknown;
+						caption?: unknown;
+						result?: unknown;
+						output?: unknown;
 					};
 
-					if (typeof visualResult.answer === "string" && visualResult.answer.trim().length > 0) {
-						visualQuestionAnswer = visualResult.answer.trim();
-					} else {
+					const nestedQueryResult = visualResult.result && typeof visualResult.result === "object"
+						? visualResult.result as Record<string, unknown>
+						: null;
+					const nestedQueryOutput = visualResult.output && typeof visualResult.output === "object"
+						? visualResult.output as Record<string, unknown>
+						: null;
+					const answerCandidates = [
+						visualResult.answer,
+						visualResult.response,
+						visualResult.description,
+						visualResult.caption,
+						nestedQueryResult?.answer,
+						nestedQueryResult?.response,
+						nestedQueryOutput?.answer,
+						nestedQueryOutput?.response,
+					];
+					visualQuestionAnswer = answerCandidates.find(
+						(value): value is string => typeof value === "string" && value.trim().length > 0,
+					)?.trim() ?? null;
+					if (!visualQuestionAnswer) {
+						console.warn("Vision query returned no recognized answer text.", {
+							outputKeys: Object.keys(visualResult),
+							nestedResultKeys: nestedQueryResult ? Object.keys(nestedQueryResult) : [],
+							nestedOutputKeys: nestedQueryOutput ? Object.keys(nestedQueryOutput) : [],
+						});
 						visualQuestionUnavailable = true;
 					}
 				} catch (visualError) {
