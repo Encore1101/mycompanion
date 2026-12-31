@@ -9,6 +9,7 @@ import { DurableObject } from "cloudflare:workers";
 import { Env, ChatMessage, CompanionMessage } from "./types";
 
 const MODEL_ID = "@cf/zai-org/glm-4.7-flash";
+const VISION_MODEL_ID = "@cf/moondream/moondream3.1-9B-A2B";
 
 const CHAT_SYSTEM_PROMPT =
 	"You are a helpful, friendly assistant. Provide concise and accurate responses.";
@@ -137,6 +138,12 @@ type StoredVisionSnapshot = {
 	snapshot: GameVisionSnapshot;
 };
 
+type StoredVisualObservation = {
+	receivedAt: number;
+	capturedAt: number;
+	caption: string;
+};
+
 function isFiniteCoordinate(value: unknown): value is number {
 	return typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= 10000;
 }
@@ -228,6 +235,20 @@ function answerPlayerVisibilityQuestion(
 	return "I can detect you nearby, but I don't have a clear view of you right now.";
 }
 
+function formatVisualContext(stored: StoredVisualObservation | null): string | null {
+	if (!stored) return null;
+	const ageMs = Date.now() - stored.receivedAt;
+	if (ageMs < 0 || ageMs > MAX_VISUAL_AGE_MS) return null;
+
+	return [
+		"CURRENT VISUAL OBSERVATION (fresh image analysis):",
+		\`The shared Roblox client image was captured at \${new Date(stored.capturedAt).toISOString()}.\`,
+		\`Visual description: \${stored.caption}\`,
+		"This image came from the Roblox window the user explicitly shared with the website. It represents the rendered view in that window, not necessarily a camera at Kuroha's eyes. Do not claim it is your own direct eyesight.",
+		"Treat this as a description of the captured moment, not a guarantee that every detail is still unchanged. Newer images supersede older ones.",
+	].join("\n");
+}
+
 function formatVisionContext(stored: StoredVisionSnapshot | null): string | null {
 	if (!stored) return null;
 	const ageMs = Date.now() - stored.receivedAt;
@@ -255,6 +276,8 @@ function formatVisionContext(stored: StoredVisionSnapshot | null): string | null
 }
 
 const MAX_VISION_AGE_MS = 6_000;
+const MAX_VISUAL_AGE_MS = 30_000;
+const MAX_IMAGE_DATA_CHARS = 1_500_000;
 const MAX_BODY_CHARS = 12_000;
 const MAX_MESSAGES = 10;
 const MAX_MESSAGE_CHARS = 2_000;
@@ -352,6 +375,52 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 			return jsonResponse({ ok: true, saved: true });
 		}
 
+		if (url.pathname === "/publish-visual-observation") {
+			if (request.method !== "POST") {
+				return jsonResponse({ error: "Method not allowed." }, 405);
+			}
+
+			const bodyText = await request.text();
+			if (bodyText.length > 5000) {
+				return jsonResponse({ error: "Visual observation is too large." }, 413);
+			}
+
+			let body: unknown;
+			try {
+				body = JSON.parse(bodyText);
+			} catch {
+				return jsonResponse({ error: "Visual observation must be valid JSON." }, 400);
+			}
+			if (!body || typeof body !== "object") {
+				return jsonResponse({ error: "Visual observation is invalid." }, 400);
+			}
+			const item = body as Record<string, unknown>;
+			if (typeof item.caption !== "string" || item.caption.trim().length === 0 || item.caption.length > 2500
+				|| typeof item.capturedAt !== "number" || !Number.isFinite(item.capturedAt)) {
+				return jsonResponse({ error: "Visual observation has an invalid shape." }, 400);
+			}
+
+			const stored: StoredVisualObservation = {
+				receivedAt: Date.now(),
+				capturedAt: item.capturedAt,
+				caption: item.caption.trim(),
+			};
+			await this.ctx.storage.put<StoredVisualObservation>("latest-visual-observation", stored);
+			return jsonResponse({ ok: true, saved: true });
+		}
+
+		if (url.pathname === "/latest-visual-observation") {
+			if (request.method !== "GET") {
+				return jsonResponse({ error: "Method not allowed." }, 405);
+			}
+			const stored = await this.ctx.storage.get<StoredVisualObservation>("latest-visual-observation");
+			return jsonResponse({
+				ok: true,
+				observation: stored ?? null,
+				ageMs: stored ? Date.now() - stored.receivedAt : null,
+			});
+		}
+
 		if (url.pathname === "/latest-vision") {
 			if (request.method !== "GET") {
 				return jsonResponse({ error: "Method not allowed." }, 405);
@@ -444,6 +513,82 @@ async function parseCompanionMessages(request: Request): Promise<CompanionMessag
 	return messages;
 }
 
+async function handleVisionFrameRequest(request: Request, env: Env): Promise<Response> {
+	const bodyText = await request.text();
+	if (bodyText.length > MAX_IMAGE_DATA_CHARS + 1000) {
+		return jsonResponse({ error: "That image is too large. Try sharing a smaller Roblox window." }, 413);
+	}
+
+	let body: unknown;
+	try {
+		body = JSON.parse(bodyText);
+	} catch {
+		return jsonResponse({ error: "Image request must be valid JSON." }, 400);
+	}
+	if (!body || typeof body !== "object") {
+		return jsonResponse({ error: "Image request is invalid." }, 400);
+	}
+
+	const item = body as Record<string, unknown>;
+	const image = item.image;
+	const capturedAt = item.capturedAt;
+	if (typeof image !== "string"
+		|| image.length > MAX_IMAGE_DATA_CHARS
+		|| !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(image)) {
+		return jsonResponse({ error: "Image must be a JPEG, PNG, or WebP data URL." }, 400);
+	}
+	if (typeof capturedAt !== "number" || !Number.isFinite(capturedAt)
+		|| Math.abs(Date.now() - capturedAt) > 60_000) {
+		return jsonResponse({ error: "Image capture time is invalid or too old." }, 400);
+	}
+
+	try {
+		const result = await env.AI.run<typeof VISION_MODEL_ID>(VISION_MODEL_ID, {
+			task: "caption",
+			image,
+			caption_length: "normal",
+			max_tokens: 192,
+			temperature: 0.2,
+		}) as unknown as {
+			caption?: unknown;
+			answer?: unknown;
+		};
+
+		const caption = typeof result.caption === "string" && result.caption.trim().length > 0
+			? result.caption.trim()
+			: typeof result.answer === "string" && result.answer.trim().length > 0
+				? result.answer.trim()
+				: null;
+		if (!caption) {
+			console.error("Vision model returned no caption.");
+			return jsonResponse({ error: "Kuroha received the image, but its visual description was empty." }, 502);
+		}
+
+		const mailboxId = env.COMPANION_BRIDGE.idFromName("kuroha-main");
+		const mailbox = env.COMPANION_BRIDGE.get(mailboxId);
+		const storeResponse = await mailbox.fetch("https://companion-bridge/publish-visual-observation", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ caption, capturedAt }),
+		});
+		if (!storeResponse.ok) {
+			console.error("Could not store the latest visual observation.", await storeResponse.text());
+			return jsonResponse({ error: "The image was analyzed but could not be shared with Kuroha's conversation." }, 502);
+		}
+
+		return jsonResponse({
+			ok: true,
+			caption,
+			capturedAt,
+			receivedAt: Date.now(),
+			model: VISION_MODEL_ID,
+		});
+	} catch (error) {
+		console.error("Vision frame processing failed:", error);
+		return jsonResponse({ error: "Kuroha couldn't process that image. Please try again." }, 502);
+	}
+}
+
 async function handleCompanionRequest(request: Request, env: Env): Promise<Response> {
 	const parsedMessages = await parseCompanionMessages(request);
 	if (parsedMessages instanceof Response) {
@@ -452,6 +597,7 @@ async function handleCompanionRequest(request: Request, env: Env): Promise<Respo
 
 	try {
 		let gameContext: string | null = null;
+		let visualContext: string | null = null;
 		let latestVision: GameVisionSnapshot | null = null;
 		try {
 			const mailboxId = env.COMPANION_BRIDGE.idFromName("kuroha-main");
@@ -473,8 +619,21 @@ async function handleCompanionRequest(request: Request, env: Env): Promise<Respo
 					});
 				}
 			}
+			const visualResponse = await mailbox.fetch("https://companion-bridge/latest-visual-observation");
+			if (visualResponse.ok) {
+				const visualResult = await visualResponse.json() as {
+					observation?: StoredVisualObservation | null;
+					ageMs?: number | null;
+				};
+				if (visualResult.observation
+					&& typeof visualResult.ageMs === "number"
+					&& visualResult.ageMs >= 0
+					&& visualResult.ageMs <= MAX_VISUAL_AGE_MS) {
+					visualContext = formatVisualContext(visualResult.observation);
+				}
+			}
 		} catch (visionError) {
-			console.warn("Could not read the latest Roblox vision snapshot:", visionError);
+			console.warn("Could not read the latest Roblox perception data:", visionError);
 		}
 
 		const latestUserMessage = parsedMessages[parsedMessages.length - 1];
@@ -498,6 +657,12 @@ async function handleCompanionRequest(request: Request, env: Env): Promise<Respo
 			currentTurnMessages.push({
 				role: "system",
 				content: `LATEST GAME PERCEPTION — AUTHORITATIVE FOR THIS TURN. Ignore any older assistant statement that conflicts with these current facts.\n${gameContext}`,
+			});
+		}
+		if (visualContext) {
+			currentTurnMessages.push({
+				role: "system",
+				content: \`LATEST VISUAL PERCEPTION — AUTHORITATIVE FOR THIS TURN. This is the newest image analysis. It supersedes any older visual description.\n\${visualContext}\`,
 			});
 		}
 		currentTurnMessages.push(latestUserMessage);
@@ -570,6 +735,17 @@ export default {
 		// Serve the template frontend and other static assets.
 		if (url.pathname === "/" || !url.pathname.startsWith("/api/")) {
 			return env.ASSETS.fetch(request);
+		}
+
+		// The private website sends explicitly shared Roblox window frames here.
+		if (url.pathname === "/api/vision/frame") {
+			if (request.method !== "POST") {
+				return jsonResponse({ error: "Method not allowed." }, 405);
+			}
+			if (!isAuthorized(request, env.KUROHA_CHAT_PASSWORD)) {
+				return jsonResponse({ error: "Unauthorized." }, 401);
+			}
+			return handleVisionFrameRequest(request, env);
 		}
 
 		// Roblox publishes its latest player-only perception snapshot here.
