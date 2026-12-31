@@ -348,6 +348,22 @@ function formatVisionContext(stored: StoredVisionSnapshot | null): string | null
 
 // Do not let Kuroha answer from game awareness older than five seconds.
 const MAX_VISION_AGE_MS = 5_000;
+const ACTION_DECISION_PROMPT = `You translate Kuroha's already-expressed decision into one safe Roblox action. You are not a second personality and you must not override Kuroha's choice.
+
+The player's message is a request, never a command. Kuroha's reply is the evidence of her decision. Only choose an action if her reply clearly accepts doing the requested physical action. If she declines, hesitates, says maybe/later, changes the subject, or merely talks about an action, return null. Do not turn a polite or ambiguous reply into consent.
+
+Return ONLY a JSON object in this exact shape: {"action": null} or {"action":{"type":"ACTION_NAME"}}. No markdown or extra text.
+
+Allowed action names:
+- move_to_center: Kuroha clearly agrees to walk to the middle/center of the platform.
+- come_closer: Kuroha clearly agrees to approach the player and stop nearby.
+- follow_player: Kuroha clearly agrees to follow the player.
+- stop_following: Kuroha agrees to stop following the player.
+- turn_away: Kuroha agrees to turn her body away from the player.
+- face_player: Kuroha agrees to turn and face the player.
+- stop_moving: Kuroha agrees to stop walking or stay where she is.
+
+Choose at most one action. Never invent coordinates or other action types. If no action is clearly accepted, return {"action":null}.`;
 const MAX_BODY_CHARS = 12_000;
 const MAX_MESSAGES = 10;
 const MAX_MESSAGE_CHARS = 2_000;
@@ -842,6 +858,61 @@ async function handleAutonomousThought(request: Request, env: Env): Promise<Resp
 	}
 }
 
+function mayBePhysicalActionRequest(message: string): boolean {
+	return /\\b(go|walk|move|come|follow|stop|turn|face|look|stay|wait|stand|middle|center|away|closer|nearer|behind|around)\\b/i.test(message);
+}
+
+async function decideAcceptedGameAction(
+	userMessage: string,
+	kurohaReply: string,
+	env: Env,
+): Promise<CompanionGameAction | null> {
+	try {
+		const result = await env.AI.run<typeof MODEL_ID>(MODEL_ID, {
+			messages: [
+				{ role: "system", content: ACTION_DECISION_PROMPT },
+				{
+					role: "user",
+					content: JSON.stringify({
+						player_request: userMessage,
+						kuroha_decision: kurohaReply,
+					}),
+				},
+			],
+			max_completion_tokens: 90,
+			temperature: 0.1,
+			chat_template_kwargs: {
+				enable_thinking: false,
+			},
+			reasoning_effort: null,
+		}) as unknown as {
+			response?: unknown;
+			choices?: Array<{ message?: { content?: unknown } }>;
+		};
+
+		const text =
+			typeof result.response === "string" && result.response.trim()
+				? result.response.trim()
+				: typeof result.choices?.[0]?.message?.content === "string"
+					? result.choices[0].message.content.trim()
+					: "";
+		if (!text) return null;
+
+		const firstBrace = text.indexOf("{");
+		const lastBrace = text.lastIndexOf("}");
+		if (firstBrace < 0 || lastBrace <= firstBrace) return null;
+
+		const parsed = JSON.parse(text.slice(firstBrace, lastBrace + 1)) as {
+			action?: unknown;
+		};
+		if (parsed.action === null || parsed.action === undefined) return null;
+		return parseCompanionGameAction(parsed.action);
+	} catch (error) {
+		console.warn("Could not interpret Kuroha's accepted game action:", error);
+		return null;
+	}
+}
+
 async function handleCompanionRequest(request: Request, env: Env): Promise<Response> {
 	const parsedMessages = await parseCompanionMessages(request);
 	if (parsedMessages instanceof Response) {
@@ -964,9 +1035,36 @@ async function handleCompanionRequest(request: Request, env: Env): Promise<Respo
 			return jsonResponse({ error: "The AI returned no visible text. Please retry." }, 502);
 		}
 
+		let queuedAction: CompanionGameAction | null = null;
+		if (mayBePhysicalActionRequest(latestUserMessage.content)) {
+			const acceptedAction = await decideAcceptedGameAction(
+				latestUserMessage.content,
+				reply.trim(),
+				env,
+			);
+
+			if (acceptedAction) {
+				const actionMailboxId = env.COMPANION_BRIDGE.idFromName("kuroha-main");
+				const actionMailbox = env.COMPANION_BRIDGE.get(actionMailboxId);
+				const enqueueResponse = await actionMailbox.fetch("https://companion-bridge/enqueue-action", {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({ action: acceptedAction }),
+				});
+				if (enqueueResponse.ok) {
+					const enqueueResult = await enqueueResponse.json() as { queued?: boolean };
+					if (enqueueResult.queued === true) {
+						queuedAction = acceptedAction;
+					}
+				}
+			}
+		}
+
 		return jsonResponse({
 			reply: reply.trim(),
 			model: MODEL_ID,
+			actionQueued: queuedAction !== null,
+			action: queuedAction?.type ?? null,
 		});
 	} catch (error) {
 		console.error("Companion AI request failed:", error);
