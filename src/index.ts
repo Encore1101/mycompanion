@@ -359,7 +359,7 @@ const ACTION_DECISION_PROMPT = `You translate Kuroha's already-expressed decisio
 
 The player's message is a request, never a command. Kuroha's reply is the evidence of her decision. Only choose an action if her reply clearly accepts doing the requested physical action. If she declines, hesitates, says maybe/later, changes the subject, or merely talks about an action, return null. Do not turn a polite or ambiguous reply into consent.
 
-Return ONLY a JSON object in this exact shape: {"action": null} or {"action":{"type":"ACTION_NAME"}}. No markdown or extra text.
+Return ONLY a JSON object in one of these shapes: {"action":null}, {"action":{"type":"move_to_center"}}, or {"action":{"type":"walk_toward","direction":"far"}}. For walk_toward, include the required direction field. No markdown or extra text.
 
 Allowed action names:
 - move_to_center: Kuroha clearly agrees to walk to the middle/center of the platform.
