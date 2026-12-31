@@ -9,6 +9,9 @@ export interface Env {
 	/** Static assets used by the template chat page. */
 	ASSETS: { fetch: (request: Request) => Promise<Response> };
 
+	/** Persistent mailbox used to pass small, validated signals to Roblox. */
+	COMPANION_BRIDGE: DurableObjectNamespace;
+
 	/** Shared secret used by the Roblox server when calling this Worker. */
 	ROBLOX_API_KEY?: string;
 

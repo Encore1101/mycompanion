@@ -18,5 +18,19 @@
 	"ai": {
 		"binding": "AI"
 	},
+	"durable_objects": {
+		"bindings": [
+			{
+				"name": "COMPANION_BRIDGE",
+				"class_name": "CompanionBridgeMailbox"
+			}
+		]
+	},
+	"exports": {
+		"CompanionBridgeMailbox": {
+			"type": "durable-object",
+			"storage": "sqlite"
+		}
+	},
 	"upload_source_maps": true
 }

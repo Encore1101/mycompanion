@@ -3,8 +3,9 @@
  *
  * The private web interface uses KUROHA_CHAT_PASSWORD.
  * Roblox server requests use ROBLOX_API_KEY.
- * The companion endpoint generates dialogue only; it cannot execute game actions.
+ * The chat endpoint generates dialogue. A separate, restricted mailbox currently supports only test pings.
  */
+import { DurableObject } from "cloudflare:workers";
 import { Env, ChatMessage, CompanionMessage } from "./types";
 
 const MODEL_ID = "@cf/zai-org/glm-4.7-flash";
@@ -119,6 +120,64 @@ function jsonResponse(data: unknown, status = 200): Response {
 			"cache-control": "no-store",
 		},
 	});
+}
+
+
+type BridgeTestSignal = {
+	id: string;
+	type: "ping";
+	createdAt: number;
+};
+
+/**
+ * Persistent mailbox shared by the private website and the Roblox server.
+ * The first version deliberately supports only a harmless test ping.
+ */
+export class CompanionBridgeMailbox extends DurableObject<Env> {
+	async fetch(request: Request): Promise<Response> {
+		const url = new URL(request.url);
+
+		if (url.pathname === "/enqueue-test") {
+			if (request.method !== "POST") {
+				return jsonResponse({ error: "Method not allowed." }, 405);
+			}
+
+			const pending = await this.ctx.storage.get<BridgeTestSignal>("pending");
+			if (pending) {
+				return jsonResponse({
+					ok: false,
+					error: "A test signal is already waiting for Roblox.",
+				}, 409);
+			}
+
+			const signal: BridgeTestSignal = {
+				id: crypto.randomUUID(),
+				type: "ping",
+				createdAt: Date.now(),
+			};
+
+			await this.ctx.storage.put("pending", signal);
+			return jsonResponse({ ok: true, queued: true, id: signal.id });
+		}
+
+		if (url.pathname === "/take") {
+			if (request.method !== "POST") {
+				return jsonResponse({ error: "Method not allowed." }, 405);
+			}
+
+			const signal = await this.ctx.storage.get<BridgeTestSignal>("pending");
+			if (!signal) {
+				return jsonResponse({ ok: true, command: null });
+			}
+
+			// This test signal is consumed once. Later action commands will use
+			// acknowledgement so real actions are not lost during execution.
+			await this.ctx.storage.delete("pending");
+			return jsonResponse({ ok: true, command: signal });
+		}
+
+		return jsonResponse({ error: "Not found." }, 404);
+	}
 }
 
 function isAuthorized(request: Request, secret: string | undefined): boolean {
@@ -273,8 +332,23 @@ export default {
 			return env.ASSETS.fetch(request);
 		}
 
-		// Roblox checks this endpoint periodically. For now it is only a
-		// connection heartbeat; the command mailbox will be added in the next step.
+		// The private website can enqueue only a harmless test ping for now.
+		if (url.pathname === "/api/bridge/test") {
+			if (request.method !== "POST") {
+				return jsonResponse({ error: "Method not allowed." }, 405);
+			}
+			if (!isAuthorized(request, env.KUROHA_CHAT_PASSWORD)) {
+				return jsonResponse({ error: "Unauthorized." }, 401);
+			}
+
+			const mailboxId = env.COMPANION_BRIDGE.idFromName("kuroha-main");
+			const mailbox = env.COMPANION_BRIDGE.get(mailboxId);
+			return mailbox.fetch("https://companion-bridge/enqueue-test", {
+				method: "POST",
+			});
+		}
+
+		// Roblox checks this endpoint periodically and consumes one queued signal.
 		if (url.pathname === "/api/bridge/poll") {
 			if (request.method !== "GET") {
 				return jsonResponse({ error: "Method not allowed." }, 405);
@@ -282,10 +356,11 @@ export default {
 			if (!isAuthorized(request, env.ROBLOX_API_KEY)) {
 				return jsonResponse({ error: "Unauthorized." }, 401);
 			}
-			return jsonResponse({
-				ok: true,
-				bridge: "ready",
-				command: null,
+
+			const mailboxId = env.COMPANION_BRIDGE.idFromName("kuroha-main");
+			const mailbox = env.COMPANION_BRIDGE.get(mailboxId);
+			return mailbox.fetch("https://companion-bridge/take", {
+				method: "POST",
 			});
 		}
 

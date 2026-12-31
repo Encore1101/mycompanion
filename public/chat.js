@@ -19,14 +19,60 @@ const messageForm = document.getElementById("message-form");
 const messageInput = document.getElementById("message-input");
 const sendButton = document.getElementById("send-button");
 const thinkingStatus = document.getElementById("thinking-status");
+const bridgeTestButton = document.getElementById("bridge-test-button");
+const bridgeTestStatus = document.getElementById("bridge-test-status");
 
 let accessPassphrase = "";
 let conversationContext = [];
 let isProcessing = false;
+let isBridgeTestProcessing = false;
 
 function setStatus(element, message, isError = false) {
   element.textContent = message;
   element.classList.toggle("error", isError);
+}
+
+
+async function sendBridgeTest() {
+  if (!accessPassphrase || isBridgeTestProcessing) return;
+
+  isBridgeTestProcessing = true;
+  bridgeTestButton.disabled = true;
+  setStatus(bridgeTestStatus, "Sending a test signal...");
+
+  try {
+    const response = await fetch("/api/bridge/test", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${accessPassphrase}` },
+      cache: "no-store",
+    });
+    const result = await response.json().catch(() => ({}));
+
+    if (response.status === 401) {
+      throw new Error("Your session expired. Please unlock the page again.");
+    }
+    if (!response.ok) {
+      throw new Error(
+        typeof result.error === "string"
+          ? result.error
+          : "Could not send the test signal.",
+      );
+    }
+    if (result.ok !== true || result.queued !== true) {
+      throw new Error("The mailbox did not confirm the test signal.");
+    }
+
+    setStatus(bridgeTestStatus, "Signal sent. Check Roblox Studio Output.");
+  } catch (error) {
+    setStatus(
+      bridgeTestStatus,
+      error instanceof Error ? error.message : "The test signal failed.",
+      true,
+    );
+  } finally {
+    isBridgeTestProcessing = false;
+    bridgeTestButton.disabled = false;
+  }
 }
 
 async function unlock(event) {
@@ -191,6 +237,7 @@ async function sendMessage(event) {
 
 unlockForm.addEventListener("submit", unlock);
 messageForm.addEventListener("submit", sendMessage);
+bridgeTestButton.addEventListener("click", sendBridgeTest);
 
 messageInput.addEventListener("keydown", (event) => {
   if (event.key === "Enter" && !event.shiftKey) {

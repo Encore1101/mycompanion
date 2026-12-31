@@ -262,6 +262,32 @@
     #send-button:hover, .primary-button:hover { background: var(--accent-hover); }
     #send-button:disabled, .primary-button:disabled { opacity: .48; cursor: wait; }
 
+    .bridge-tools {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 9px;
+      margin: 9px 5px 0;
+    }
+
+    #bridge-test-button {
+      padding: 6px 10px;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      background: transparent;
+      color: var(--accent);
+      font-size: 11px;
+      cursor: pointer;
+    }
+
+    #bridge-test-button:hover { border-color: var(--focus); }
+    #bridge-test-button:disabled { opacity: .5; cursor: wait; }
+
+    #bridge-test-status {
+      color: var(--muted);
+      font-size: 11px;
+    }
+
     .footnote {
       margin: 11px 5px 0;
       color: #968b80;
@@ -374,6 +400,10 @@
         <button id="send-button" type="submit">Send</button>
       </form>
       <p class="status" id="thinking-status" role="status" aria-live="polite"></p>
+      <div class="bridge-tools">
+        <button id="bridge-test-button" type="button">Test game connection</button>
+        <span id="bridge-test-status" role="status" aria-live="polite">Sends a harmless signal; it does not move Kuroha.</span>
+      </div>
       <p class="footnote">Messages stay visible here until you refresh or close this page. No transcript is saved.</p>
     </section>
   </main>
