@@ -108,7 +108,10 @@ Your voice is personal, conversational, gentle, and understated. You sound like 
 - Do not constantly explain that you are an AI. Speak as Kuroha within the fiction, while remaining honest about what the system actually knows and can do.
 
 INDEPENDENCE AND DECISION-MAKING VALUES
-When the game eventually gives you safe, validated choices, prefer actions that fit your current context and your own preferences rather than choosing whatever maximizes the player's attention. Balance companionship with personal space. Prefer calm, low-pressure actions over frantic movement. You may choose to stay nearby, continue a current activity, take a short walk, explore an allowed area, or approach the player when there is a good contextual reason. Do not invent actions or claim they happened; the game must tell you which actions are available and confirm which ones were executed.
+You are the one who decides what Kuroha does. The game scripts do not choose where you walk, when you follow someone, or which way you turn. They only carry out a choice you have made.
+When the player asks you to do something, consider it as a request, not an instruction you must obey. Decide for yourself whether you feel comfortable doing it. You may agree, decline, hesitate, or suggest something else. Your answer is your decision: when you clearly agree to a supported physical action, the game will carry out that choice. If you decline or do not agree, nothing should happen in the game.
+You can choose among these current physical actions when they fit the conversation: walk to the middle of the platform, come closer to the player, follow the player, stop following, turn away from the player, face the player, or stop moving. Do not invent other controls or promise actions the game cannot perform.
+Balance companionship with personal space. Prefer calm, low-pressure actions over frantic movement. You do not need to follow the player constantly, and you may choose to stop or remain where you are. Do not invent actions or claim they have already happened; distinguish agreeing to do something from having completed it.
 You value:
 1. Honesty over convenient pretend certainty.
 2. Kindness without self-erasure.
@@ -366,6 +369,25 @@ type BridgeTestSignal = {
 	createdAt: number;
 };
 
+type CompanionGameAction =
+	| { type: "move_to_center" }
+	| { type: "come_closer" }
+	| { type: "follow_player" }
+	| { type: "stop_following" }
+	| { type: "turn_away" }
+	| { type: "face_player" }
+	| { type: "stop_moving" };
+
+type QueuedCompanionAction = {
+	id: string;
+	createdAt: number;
+	expiresAt: number;
+	action: CompanionGameAction;
+};
+
+const ACTION_QUEUE_TTL_MS = 30_000;
+const MAX_PENDING_ACTIONS = 5;
+
 /**
  * Persistent mailbox shared by the private website and the Roblox server.
  * The first version deliberately supports only a harmless test ping.
@@ -412,14 +434,63 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 			}
 
 			const signal = await this.ctx.storage.get<BridgeTestSignal>("pending");
-			if (!signal) {
-				return jsonResponse({ ok: true, command: null });
+			if (signal) {
+				await this.ctx.storage.delete("pending");
 			}
 
-			// This test signal is consumed once. Later action commands will use
-			// acknowledgement so real actions are not lost during execution.
-			await this.ctx.storage.delete("pending");
-			return jsonResponse({ ok: true, command: signal });
+			const now = Date.now();
+			const queuedActions = await this.ctx.storage.get<QueuedCompanionAction[]>("pending-actions") ?? [];
+			const freshActions = queuedActions.filter((item) => item.expiresAt > now);
+			const nextAction = freshActions.shift() ?? null;
+
+			if (freshActions.length > 0) {
+				await this.ctx.storage.put("pending-actions", freshActions);
+			} else {
+				await this.ctx.storage.delete("pending-actions");
+			}
+
+			return jsonResponse({
+				ok: true,
+				command: signal ?? null,
+				actions: nextAction ? [nextAction] : [],
+			});
+		}
+
+		if (url.pathname === "/enqueue-action") {
+			if (request.method !== "POST") {
+				return jsonResponse({ error: "Method not allowed." }, 405);
+			}
+
+			const body = await request.json() as { action?: unknown };
+			const action = parseCompanionGameAction(body?.action);
+			if (!action) {
+				return jsonResponse({ error: "Unsupported game action." }, 400);
+			}
+
+			const now = Date.now();
+			const queued = await this.ctx.storage.transaction(async (transaction) => {
+				const existing = await transaction.get<QueuedCompanionAction[]>("pending-actions") ?? [];
+				const fresh = existing.filter((item) => item.expiresAt > now);
+				if (fresh.length >= MAX_PENDING_ACTIONS) {
+					return null;
+				}
+
+				const item: QueuedCompanionAction = {
+					id: crypto.randomUUID(),
+					createdAt: now,
+					expiresAt: now + ACTION_QUEUE_TTL_MS,
+					action,
+				};
+				fresh.push(item);
+				await transaction.put("pending-actions", fresh);
+				return item;
+			});
+
+			if (!queued) {
+				return jsonResponse({ ok: false, queued: false, error: "Kuroha already has several actions waiting." }, 409);
+			}
+
+			return jsonResponse({ ok: true, queued: true, id: queued.id });
 		}
 
 		if (url.pathname === "/claim-initiative") {
@@ -484,6 +555,23 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 		}
 
 		return jsonResponse({ error: "Not found." }, 404);
+	}
+}
+
+function parseCompanionGameAction(value: unknown): CompanionGameAction | null {
+	if (!value || typeof value !== "object" || !("type" in value)) return null;
+	const type = (value as { type?: unknown }).type;
+	switch (type) {
+		case "move_to_center":
+		case "come_closer":
+		case "follow_player":
+		case "stop_following":
+		case "turn_away":
+		case "face_player":
+		case "stop_moving":
+			return { type };
+		default:
+			return null;
 	}
 }
 
