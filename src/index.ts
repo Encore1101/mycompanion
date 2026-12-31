@@ -334,7 +334,8 @@ function formatVisionContext(stored: StoredVisionSnapshot | null): string | null
 	].join("\n");
 }
 
-const MAX_VISION_AGE_MS = 6_000;
+// Do not let Kuroha answer from game awareness older than five seconds.
+const MAX_VISION_AGE_MS = 5_000;
 const MAX_BODY_CHARS = 12_000;
 const MAX_MESSAGES = 10;
 const MAX_MESSAGE_CHARS = 2_000;
