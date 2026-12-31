@@ -242,8 +242,8 @@ function formatVisualContext(stored: StoredVisualObservation | null): string | n
 
 	return [
 		"CURRENT VISUAL OBSERVATION (fresh image analysis):",
-		\`The shared Roblox client image was captured at \${new Date(stored.capturedAt).toISOString()}.\`,
-		\`Visual description: \${stored.caption}\`,
+		"The shared Roblox client image was captured at " + new Date(stored.capturedAt).toISOString() + ".",
+		"Visual description: " + stored.caption,
 		"This image came from the Roblox window the user explicitly shared with the website. It represents the rendered view in that window, not necessarily a camera at Kuroha's eyes. Do not claim it is your own direct eyesight.",
 		"Treat this as a description of the captured moment, not a guarantee that every detail is still unchanged. Newer images supersede older ones.",
 	].join("\n");
@@ -662,7 +662,7 @@ async function handleCompanionRequest(request: Request, env: Env): Promise<Respo
 		if (visualContext) {
 			currentTurnMessages.push({
 				role: "system",
-				content: \`LATEST VISUAL PERCEPTION — AUTHORITATIVE FOR THIS TURN. This is the newest image analysis. It supersedes any older visual description.\n\${visualContext}\`,
+				content: "LATEST VISUAL PERCEPTION — AUTHORITATIVE FOR THIS TURN. This is the newest image analysis. It supersedes any older visual description.\n" + visualContext,
 			});
 		}
 		currentTurnMessages.push(latestUserMessage);
