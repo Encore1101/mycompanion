@@ -373,7 +373,7 @@ const ACTION_DECISION_PROMPT = `You translate Kuroha's already-expressed decisio
 
 The player's message is a request, never a command. Kuroha's reply is the evidence of her decision. Only choose an action if her reply clearly accepts doing the requested physical action. If she declines, hesitates, says maybe/later, changes the subject, or merely talks about an action, return null. Do not turn a polite or ambiguous reply into consent.
 
-Return ONLY a JSON object in one of these shapes: {"action":null}, {"action":{"type":"move_to_center"}}, or {"action":{"type":"walk_toward","direction":"far"}}. For walk_toward, include the required direction field. No markdown or extra text.
+Return ONLY a JSON object in one of these shapes: {"action":null}, {"action":{"type":"move_to_center"}}, {"action":{"type":"turn_left"}}, or {"action":{"type":"walk_toward","direction":"far"}}. For walk_toward, include the required direction field. No markdown or extra text.
 
 Allowed action names:
 - move_to_center: Kuroha clearly agrees to walk to the middle/center of the platform.
@@ -382,6 +382,10 @@ Allowed action names:
 - stop_following: Kuroha agrees to stop following the player.
 - turn_away: Kuroha agrees to turn her body away from the player.
 - face_player: Kuroha agrees to turn and face the player.
+- turn_left: Kuroha agrees to turn 90 degrees to her left, in place.
+- turn_right: Kuroha agrees to turn 90 degrees to her right, in place.
+- turn_180: Kuroha agrees to turn around 180 degrees in place, ending facing the opposite direction.
+- turn_360: Kuroha agrees to make one complete 360-degree spin in place, ending facing the direction she started.
 - stop_moving: Kuroha agrees to stop walking or stay where she is.
 - walk_toward with direction left, right, near, far, near_left, near_right, far_left, far_right, or toward_center: Kuroha agrees to take a short walk in that direction.
 
@@ -637,6 +641,10 @@ function parseCompanionGameAction(value: unknown): CompanionGameAction | null {
 		case "stop_following":
 		case "turn_away":
 		case "face_player":
+		case "turn_left":
+		case "turn_right":
+		case "turn_180":
+		case "turn_360":
 		case "stop_moving":
 			return { type };
 		default:
@@ -962,7 +970,7 @@ async function handleAutonomousThought(request: Request, env: Env): Promise<Resp
 }
 
 function mayBePhysicalActionRequest(message: string): boolean {
-	return /\b(go|walk|move|moving|come|follow|stop|turn|face|look|stay|wait|stand|middle|center|away|closer|nearer|behind|around|step|stroll|wander|approach|join|left|right|near|far|toward|towards)\b/i.test(message);
+	return /\b(go|walk|move|moving|come|follow|stop|turn|face|look|stay|wait|stand|middle|center|away|closer|nearer|behind|around|step|stroll|wander|approach|join|left|right|near|far|toward|towards|spin|rotate|rotation|quarter|180|360|degrees?)\b/i.test(message);
 }
 
 async function decideAcceptedGameAction(
