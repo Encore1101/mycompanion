@@ -127,23 +127,49 @@ async function handleCompanionRequest(request: Request, env: Env): Promise<Respo
 				{ role: "system", content: COMPANION_SYSTEM_PROMPT },
 				...parsedMessages,
 			],
-			max_tokens: 400,
+			max_completion_tokens: 400,
 			temperature: 0.8,
+			// GLM-4.7-Flash can spend a small output budget on hidden reasoning.
+			// This endpoint is for natural dialogue, so request visible text directly.
+			chat_template_kwargs: {
+				enable_thinking: false,
+			},
+			reasoning_effort: null,
 		}) as unknown as {
 			response?: unknown;
-			choices?: Array<{ message?: { content?: unknown } }>;
+			choices?: Array<{
+				message?: {
+					content?: unknown;
+					reasoning_content?: unknown;
+				};
+				finish_reason?: unknown;
+			}>;
+			usage?: unknown;
 		};
 
-		const reply =
-			typeof result.response === "string"
-				? result.response
-				: typeof result.choices?.[0]?.message?.content === "string"
-					? result.choices[0].message.content
-					: null;
+		// Workers AI model responses can expose the text as either "response"
+		// or OpenAI-style choices[0].message.content. Ignore empty fields.
+		const responseText =
+			typeof result.response === "string" && result.response.trim().length > 0
+				? result.response.trim()
+				: null;
+		const choiceText =
+			typeof result.choices?.[0]?.message?.content === "string"
+				&& result.choices[0].message.content.trim().length > 0
+				? result.choices[0].message.content.trim()
+				: null;
+		const reply = responseText ?? choiceText;
 
-		if (!reply || reply.trim().length === 0) {
-			console.error("Workers AI returned an unexpected companion response shape.");
-			return jsonResponse({ error: "The AI returned an empty response." }, 502);
+		if (!reply) {
+			console.error("Workers AI returned no visible companion text.", {
+				keys: Object.keys(result),
+				choiceKeys: result.choices?.[0]?.message
+					? Object.keys(result.choices[0].message)
+					: [],
+				finishReason: result.choices?.[0]?.finish_reason ?? null,
+				usage: result.usage ?? null,
+			});
+			return jsonResponse({ error: "The AI returned no visible text. Please retry." }, 502);
 		}
 
 		return jsonResponse({
