@@ -3,7 +3,7 @@
  *
  * The private web interface uses KUROHA_CHAT_PASSWORD.
  * Roblox server requests use ROBLOX_API_KEY.
- * The chat endpoint generates dialogue. A separate, restricted mailbox currently supports only test pings.
+ * The chat endpoint generates dialogue and can use fresh player-only vision shared by Roblox.
  */
 import { DurableObject } from "cloudflare:workers";
 import { Env, ChatMessage, CompanionMessage } from "./types";
