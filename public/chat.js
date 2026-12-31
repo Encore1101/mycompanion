@@ -1,7 +1,10 @@
 /**
  * Kuroha's private external conversation page.
- * The passphrase and short context stay in volatile page memory only.
- * No transcript is rendered or saved to browser storage.
+ *
+ * The visible conversation and short model context live only in page memory.
+ * Nothing is written to localStorage, sessionStorage, cookies, or a database.
+ * The UI shows the full current-session transcript; the model receives only
+ * the most recent four exchanges to keep requests bounded.
  */
 const unlockPanel = document.getElementById("unlock-panel");
 const companionPanel = document.getElementById("companion-panel");
@@ -9,10 +12,12 @@ const unlockForm = document.getElementById("unlock-form");
 const accessInput = document.getElementById("access-input");
 const unlockButton = document.getElementById("unlock-button");
 const unlockStatus = document.getElementById("unlock-status");
+const chatHistory = document.getElementById("chat-history");
+const emptyState = document.getElementById("empty-state");
+const typingIndicator = document.getElementById("typing-indicator");
 const messageForm = document.getElementById("message-form");
 const messageInput = document.getElementById("message-input");
 const sendButton = document.getElementById("send-button");
-const replyBubble = document.getElementById("reply-bubble");
 const thinkingStatus = document.getElementById("thinking-status");
 
 let accessPassphrase = "";
@@ -27,17 +32,20 @@ function setStatus(element, message, isError = false) {
 async function unlock(event) {
   event.preventDefault();
   if (unlockButton.disabled) return;
+
   const candidate = accessInput.value;
   if (!candidate) return;
 
   unlockButton.disabled = true;
   setStatus(unlockStatus, "Checking access...");
+
   try {
     const response = await fetch("/api/session", {
       method: "GET",
       headers: { Authorization: `Bearer ${candidate}` },
       cache: "no-store",
     });
+
     if (response.status === 401) {
       throw new Error("That passphrase wasn't accepted. Check it and try again.");
     }
@@ -51,15 +59,48 @@ async function unlock(event) {
     companionPanel.hidden = false;
     messageInput.focus();
   } catch (error) {
-    setStatus(unlockStatus, error instanceof Error ? error.message : "Could not unlock the page.", true);
+    setStatus(
+      unlockStatus,
+      error instanceof Error ? error.message : "Could not unlock the page.",
+      true,
+    );
   } finally {
     unlockButton.disabled = false;
   }
 }
 
-function showLatestReply(text) {
-  replyBubble.textContent = text;
-  replyBubble.classList.remove("placeholder");
+function appendMessage(role, content) {
+  if (emptyState?.isConnected) {
+    emptyState.remove();
+  }
+
+  const row = document.createElement("article");
+  row.className = `message-row ${role}`;
+
+  const name = document.createElement("div");
+  name.className = "message-name";
+  name.textContent = role === "user" ? "You" : "Kuroha";
+
+  const bubble = document.createElement("div");
+  bubble.className = "message-bubble";
+  bubble.textContent = content;
+
+  row.append(name, bubble);
+  chatHistory.appendChild(row);
+  scrollHistoryToBottom();
+
+  return row;
+}
+
+function scrollHistoryToBottom() {
+  chatHistory.scrollTop = chatHistory.scrollHeight;
+}
+
+function setThinking(isThinking) {
+  typingIndicator.hidden = !isThinking;
+  if (isThinking) {
+    scrollHistoryToBottom();
+  }
 }
 
 async function sendMessage(event) {
@@ -72,8 +113,12 @@ async function sendMessage(event) {
   messageInput.disabled = true;
   messageInput.value = "";
   messageInput.style.height = "auto";
-  setStatus(thinkingStatus, "Kuroha is thinking...");
+  setStatus(thinkingStatus, "");
+  const userRow = appendMessage("user", text);
+  setThinking(true);
 
+  // The model receives only the last four exchanges, while the UI keeps
+  // every message from this browser session available for scrolling.
   const messages = [
     ...conversationContext.slice(-8),
     { role: "user", content: text },
@@ -89,6 +134,7 @@ async function sendMessage(event) {
       body: JSON.stringify({ messages }),
       cache: "no-store",
     });
+
     const result = await response.json().catch(() => ({}));
 
     if (response.status === 401) {
@@ -99,25 +145,47 @@ async function sendMessage(event) {
       setStatus(unlockStatus, "Your session expired. Please unlock again.", true);
       return;
     }
+
     if (!response.ok) {
-      throw new Error(typeof result.error === "string" ? result.error : "Kuroha couldn't answer just now. Please try again.");
+      throw new Error(
+        typeof result.error === "string"
+          ? result.error
+          : "Kuroha couldn't answer just now. Please try again.",
+      );
     }
+
     if (typeof result.reply !== "string" || !result.reply.trim()) {
       throw new Error("Kuroha returned an empty reply. Please try again.");
     }
 
     const reply = result.reply.trim();
-    conversationContext = [...messages, { role: "assistant", content: reply }].slice(-8);
-    showLatestReply(reply);
+    conversationContext = [
+      ...messages,
+      { role: "assistant", content: reply },
+    ].slice(-8);
+
+    appendMessage("assistant", reply);
     setStatus(thinkingStatus, "");
   } catch (error) {
-    setStatus(thinkingStatus, error instanceof Error ? error.message : "Something went wrong.", true);
+    userRow.classList.add("failed");
+    const note = document.createElement("div");
+    note.className = "message-note";
+    note.textContent = "Not delivered. Your text is back in the input so you can retry.";
+    userRow.appendChild(note);
+
+    setStatus(
+      thinkingStatus,
+      error instanceof Error ? error.message : "Something went wrong.",
+      true,
+    );
     messageInput.value = text;
   } finally {
+    setThinking(false);
     isProcessing = false;
     sendButton.disabled = false;
     messageInput.disabled = false;
     messageInput.focus();
+    scrollHistoryToBottom();
   }
 }
 
