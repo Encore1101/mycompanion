@@ -1375,8 +1375,16 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 
 function parseCompanionGameAction(value: unknown): CompanionGameAction | null {
 	if (!value || typeof value !== "object" || !("type" in value)) return null;
-	const candidate = value as { type?: unknown; direction?: unknown; pace?: unknown };
+	const candidate = value as { type?: unknown; direction?: unknown; pace?: unknown; side?: unknown };
 	const type = candidate.type;
+
+	if (type === "walk_to_edge") {
+		const side = candidate.side === undefined ? "nearest" : candidate.side;
+		const validSides: PlatformEdgeSide[] = ["nearest", "left", "right", "near", "far"];
+		return typeof side === "string" && validSides.includes(side as PlatformEdgeSide)
+			? { type, side: side as PlatformEdgeSide }
+			: null;
+	}
 
 	if (type === "walk_toward" || type === "run_toward") {
 		const directions: CompanionWalkDirection[] = [
@@ -1912,7 +1920,7 @@ async function handleAutonomousThought(request: Request, env: Env): Promise<Resp
 }
 
 function mayBePhysicalActionRequest(message: string): boolean {
-	return /\b(go|walk|move|moving|run|running|sprint|sprinting|come|follow|stop|turn|face|look|search|find|stay|wait|stand|middle|center|away|closer|nearer|behind|back|backward|backwards|forward|forwards|ahead|left|right|toward|towards|spin|rotate|rotation|quarter|180|360|degrees?|jump|hop)\b/i.test(message);
+	return /\b(go|walk|move|moving|run|running|sprint|sprinting|come|follow|stop|turn|face|look|search|find|find me|try and find me|try to find me|hide and seek|stay|wait|stand|middle|center|edge|platform|away|closer|nearer|behind|back|backward|backwards|forward|forwards|ahead|left|right|toward|towards|spin|rotate|rotation|quarter|180|360|degrees?|jump|hop)\b/i.test(message);
 }
 
 async function decideAcceptedGameAction(
