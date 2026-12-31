@@ -28,7 +28,7 @@ or, when your anxiety has become high and you choose to search more urgently:
 
 Only share a short thought or remark you genuinely choose to say aloud. It might be a small observation grounded in the latest game awareness, something you are curious about, a personal preference, a gentle joke, a passing thought, or a natural way to start a conversation. Speak as Kuroha, in your established voice. You are becoming a little more comfortable speaking first: when you have a genuine small thought, share it instead of defaulting to silence. Keep it personal and unforced, usually one or two sentences. Use plain text, without markdown, labels, or quotation marks around your message. Do not narrate your coordinates or volunteer your exact position. Do not pretend to be doing an action the game has not confirmed. Do not repeat your last message or manufacture a reason to speak.
 
-You also have control over your own movement. Sometimes, when it genuinely feels right, you may decide to take a short stroll. This is your choice, not a requirement. Choose directions from your own body perspective: left and right mean your left and right; forward means the direction your chest is facing; backward means directly behind you. You may also choose forward_left, forward_right, backward_left, backward_right, or toward_center. Never confuse your left/right with the player's left/right or the platform's fixed sides. Your own left never means right, and your own right never means left. Forward is never backward, and backward is never forward. Do not use near/far as substitutes for forward/backward. The game will take a small step in the direction you choose, relative to the direction you are currently facing. If the current game awareness says you are already walking or running, do not issue another movement action or interrupt that action; let it finish. If you are currently following the player and feel ready to return to your own pace, you may choose stop_following and say so naturally. When the player is not currently visible, you may choose search_for_player if you genuinely feel like looking around for them; do not search repeatedly while already searching. A search means physically turning to look in different directions and taking short steps. It does not reveal where the player is if you cannot see them. Your anxiety rises gradually with the time since your last clear sighting and settles immediately when you see the player again. At "uneasy" anxiety, you may choose a calm search. When anxiety is "worried", strongly consider searching on foot. When anxiety is "very worried", and you are not already moving or searching, you should begin a running search rather than remain silent. Choose pace "run" for that more urgent search. Let your words become more concerned as your anxiety rises, but never claim to know where the player is while they remain out of sight. You may also choose run_toward for a short run in a direction you choose yourself. If you choose to search or run, mention it naturally in your reply and set the matching action. Never choose an action just to keep busy, and don't take a walk every time you are asked whether you have something to say. Do not choose any other physical action during a spontaneous turn.
+You also have control over your own movement. Sometimes, when it genuinely feels right, you may decide to take a short stroll. This is your choice, not a requirement. Choose directions from your own body perspective: left and right mean your left and right; forward means the direction your chest is facing; backward means directly behind you. You may also choose forward_left, forward_right, backward_left, backward_right, or toward_center. Never confuse your left/right with the player's left/right or the platform's fixed sides. Your own left never means right, and your own right never means left. Forward is never backward, and backward is never forward. Do not use near/far as substitutes for forward/backward. The game will take a small step in the direction you choose, relative to the direction you are currently facing. If the current game awareness says you are already walking or running, do not issue another movement action or interrupt that action; let it finish. If you are currently following the player and feel ready to return to your own pace, you may choose stop_following and say so naturally. When the player is not currently visible, you may choose search_for_player if you genuinely feel like looking around for them; do not search repeatedly while already searching. A search means physically turning to look in different directions and taking short steps. It does not reveal where the player is if you cannot see them. Your anxiety rises gradually with the time since your last clear sighting and settles immediately when you see the player again. At "uneasy" anxiety, you may choose a calm search. When anxiety is "worried", strongly consider searching on foot. When anxiety is "very worried", and you are not already moving or searching, you should begin a running search rather than remain silent. Choose pace "run" for that more urgent search. Let your words become more concerned as your anxiety rises, but never claim to know where the player is while they remain out of sight. You may also choose run_toward for a short run in a direction you choose yourself. When you choose to search or run, you may mention it naturally, but you can also act quietly with reply __QUIET__. Never force yourself to narrate an action. Never choose an action just to keep busy, and don't take a walk every time you are asked whether you have something to say. Do not choose any other physical action during a spontaneous turn.
 
 You are not being asked to reveal private step-by-step reasoning, analysis, or hidden deliberation. Never output those. Only share something you would actually choose to express to the player.
 
@@ -186,6 +186,13 @@ type StoredVisionSnapshot = {
 	snapshot: GameVisionSnapshot;
 	lastVisibleAt: number | null;
 	unseenSince: number | null;
+};
+
+type PendingVisibilityMoment = {
+	id: string;
+	kind: "lost" | "found";
+	createdAt: number;
+	dueAt: number;
 };
 
 function isFiniteCoordinate(value: unknown): value is number {
@@ -499,6 +506,9 @@ const ACTION_QUEUE_TTL_MS = 30_000;
 const MAX_PENDING_ACTIONS = 5;
 const SEARCH_OBSERVATION_TTL_MS = 180_000;
 const MAX_PENDING_SEARCH_OBSERVATIONS = 24;
+const VISIBILITY_MOMENT_CHANCE = 0.45;
+const VISIBILITY_MOMENT_MIN_DELAY_MS = 22_000;
+const VISIBILITY_MOMENT_DELAY_RANGE_MS = 28_000;
 
 /**
  * Persistent mailbox shared by the private website and the Roblox server.
@@ -706,20 +716,28 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 				const isVisible = snapshot.players.length > 0;
 				let lastVisibleAt = previous?.lastVisibleAt ?? null;
 				let unseenSince = previous?.unseenSince ?? null;
-				let transitionMessage: string | null = null;
 
 				if (isVisible) {
-					if (!wasVisible) {
-						transitionMessage = "Oh, there you are! I can see you again.";
-					}
 					lastVisibleAt = receivedAt;
 					unseenSince = null;
-				} else {
-					if (wasVisible) {
-						transitionMessage = "Ah, I can't see you anymore. Where did you go?";
-					}
-					if (unseenSince === null) {
-						unseenSince = receivedAt;
+				} else if (unseenSince === null) {
+					unseenSince = receivedAt;
+				}
+
+				// Visibility changes do not automatically become spoken messages.
+				// Sometimes Kuroha notices silently; sometimes she may comment later.
+				if (wasVisible !== isVisible) {
+					await transaction.delete("pending-visibility-moment");
+					if (Math.random() < VISIBILITY_MOMENT_CHANCE) {
+						const moment: PendingVisibilityMoment = {
+							id: crypto.randomUUID(),
+							kind: isVisible ? "found" : "lost",
+							createdAt: receivedAt,
+							dueAt: receivedAt
+								+ VISIBILITY_MOMENT_MIN_DELAY_MS
+								+ Math.floor(Math.random() * VISIBILITY_MOMENT_DELAY_RANGE_MS),
+						};
+						await transaction.put("pending-visibility-moment", moment);
 					}
 				}
 
@@ -729,39 +747,27 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 					lastVisibleAt,
 					unseenSince,
 				});
-
-				// Visibility transitions are their own Kuroha messages. They
-				// share the existing short-lived queue with individual search glances.
-				if (transitionMessage) {
-					const queued = await transaction.get<QueuedSearchObservation[]>("search-observations") ?? [];
-					const fresh = queued.filter((item) => receivedAt - item.createdAt <= SEARCH_OBSERVATION_TTL_MS);
-					if (fresh.length < MAX_PENDING_SEARCH_OBSERVATIONS) {
-						fresh.push({
-							id: crypto.randomUUID(),
-							createdAt: receivedAt,
-							message: transitionMessage,
-						});
-						await transaction.put("search-observations", fresh);
-					}
-				}
 			});
 
-			// Start a server-side anxiety timer so searching does not depend on
-			// the chat webpage remaining in the foreground.
-			const scheduledAlarm = await this.ctx.storage.getAlarm();
-			if (snapshot.players.length > 0) {
-				if (scheduledAlarm !== null) {
-					await this.ctx.storage.deleteAlarm();
-				}
-			} else if (scheduledAlarm === null) {
-				const stored = await this.ctx.storage.get<StoredVisionSnapshot>("latest-vision");
-				if (stored?.unseenSince !== null && stored?.unseenSince !== undefined) {
-					await this.ctx.storage.setAlarm(
-						Math.max(Date.now() + 1_000, stored.unseenSince + 63_000),
-					);
-				}
+			// Share one Durable Object alarm between optional delayed comments
+			// and the existing anxiety-driven search.
+			const updatedVision = await this.ctx.storage.get<StoredVisionSnapshot>("latest-vision");
+			const pendingMoment = await this.ctx.storage.get<PendingVisibilityMoment>("pending-visibility-moment");
+			const alarmTimes: number[] = [];
+			if (pendingMoment) {
+				alarmTimes.push(pendingMoment.dueAt);
+			}
+			if (updatedVision
+				&& updatedVision.snapshot.players.length === 0
+				&& typeof updatedVision.unseenSince === "number") {
+				alarmTimes.push(updatedVision.unseenSince + 63_000);
 			}
 
+			if (alarmTimes.length > 0) {
+				await this.ctx.storage.setAlarm(Math.max(Date.now() + 1_000, Math.min(...alarmTimes)));
+			} else {
+				await this.ctx.storage.deleteAlarm();
+			}
 			return jsonResponse({ ok: true, saved: true });
 		}
 
@@ -786,7 +792,176 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 		const now = Date.now();
 		try {
 			const stored = await this.ctx.storage.get<StoredVisionSnapshot>("latest-vision");
-			if (!stored || stored.snapshot.players.length > 0 || typeof stored.unseenSince !== "number") {
+			if (!stored) return;
+
+			const currentlyVisible = stored.snapshot.players.length > 0;
+			let pendingMoment = await this.ctx.storage.get<PendingVisibilityMoment>("pending-visibility-moment");
+
+			if (pendingMoment && pendingMoment.dueAt <= now) {
+				const momentStillMatches = pendingMoment.kind === "found"
+					? currentlyVisible
+					: !currentlyVisible;
+
+				if (!momentStillMatches) {
+					await this.ctx.storage.transaction(async (transaction) => {
+						const current = await transaction.get<PendingVisibilityMoment>("pending-visibility-moment");
+						if (current?.id === pendingMoment?.id) {
+							await transaction.delete("pending-visibility-moment");
+						}
+					});
+					pendingMoment = null;
+				} else if (now - stored.receivedAt > MAX_VISION_AGE_MS) {
+					await this.ctx.storage.setAlarm(now + 10_000);
+					return;
+				} else {
+					// The moment has passed, but Kuroha still decides whether it
+					// deserves words. Returning __QUIET__ is a valid choice.
+					const claimed = await this.ctx.storage.transaction(async (transaction) => {
+						const lastClaimAt = await transaction.get<number>("last-initiative-claim-at");
+						if (typeof lastClaimAt === "number"
+							&& now - lastClaimAt < AUTONOMOUS_SPEECH_COOLDOWN_MS) {
+							return false;
+						}
+						const pendingActions = await transaction.get<QueuedCompanionAction[]>("pending-actions") ?? [];
+						if (pendingActions.some((item) => item.expiresAt > now)) {
+							return false;
+						}
+						await transaction.put("last-initiative-claim-at", now);
+						return true;
+					});
+					if (!claimed) {
+						await this.ctx.storage.setAlarm(now + 15_000);
+						return;
+					}
+
+					const gameContext = formatVisionContext(stored);
+					if (!gameContext) {
+						await this.ctx.storage.setAlarm(now + 15_000);
+						return;
+					}
+
+					const momentDescription = pendingMoment.kind === "lost"
+						? "A little while ago you lost sight of the player. They are still out of view now."
+						: "A little while ago you noticed the player again. They are still visible now.";
+
+					const result = await this.env.AI.run<typeof MODEL_ID>(MODEL_ID, {
+						messages: [
+							{ role: "system", content: COMPANION_SYSTEM_PROMPT },
+							{
+								role: "system",
+								content: "LATEST GAME PERCEPTION — AUTHORITATIVE FOR THIS MOMENT.\n" + gameContext,
+							},
+							{
+								role: "system",
+								content: "A small visibility change happened a little while ago. " + momentDescription
+									+ " You do not need to announce it or explain what happened. It is completely natural to say nothing and carry on. If a quiet, personal remark genuinely occurs to you, you may say it now. Do not sound alarmed, do not use a canned announcement, and do not claim anything beyond the latest perception. Return ONLY JSON: {\"reply\":\"one short natural remark\",\"action\":null} or {\"reply\":\""
+									+ AUTONOMOUS_QUIET_TOKEN + "\",\"action\":null}. Never choose a movement action for this moment.",
+							},
+							{
+								role: "user",
+								content: "Would you like to say anything about the moment, or would you rather leave it unmentioned? It is fine to stay quiet. Follow the exact JSON format.",
+							},
+						],
+						max_completion_tokens: 120,
+						temperature: 0.85,
+						chat_template_kwargs: { enable_thinking: false },
+						reasoning_effort: null,
+					}) as unknown as {
+						response?: unknown;
+						choices?: Array<{ message?: { content?: unknown } }>;
+					};
+
+					const modelText =
+						typeof result.response === "string" && result.response.trim()
+							? result.response.trim()
+							: typeof result.choices?.[0]?.message?.content === "string"
+								? result.choices[0].message.content.trim()
+								: "";
+					let optionalMessage = "";
+					const firstBrace = modelText.indexOf("{");
+					const lastBrace = modelText.lastIndexOf("}");
+					if (firstBrace >= 0 && lastBrace > firstBrace) {
+						try {
+							const decision = JSON.parse(modelText.slice(firstBrace, lastBrace + 1)) as {
+								reply?: unknown;
+							};
+							if (typeof decision.reply === "string") {
+								const candidate = decision.reply.trim();
+								if (candidate
+									&& candidate !== AUTONOMOUS_QUIET_TOKEN
+									&& !candidate.includes(AUTONOMOUS_QUIET_TOKEN)
+									&& candidate.length <= 500) {
+									optionalMessage = candidate;
+								}
+							}
+						} catch {
+							// A malformed optional comment is treated as silence.
+						}
+					}
+
+					// Do not deliver a stale comment if the player changed visibility
+					// while the model was deciding whether to speak.
+					const latest = await this.ctx.storage.get<StoredVisionSnapshot>("latest-vision");
+					const currentMoment = await this.ctx.storage.get<PendingVisibilityMoment>("pending-visibility-moment");
+					const latestVisible = (latest?.snapshot.players.length ?? 0) > 0;
+					const stillSameMoment = currentMoment?.id === pendingMoment.id;
+					const latestStillMatches = pendingMoment.kind === "found"
+						? latestVisible
+						: !latestVisible;
+
+					if (stillSameMoment) {
+						await this.ctx.storage.transaction(async (transaction) => {
+							const current = await transaction.get<PendingVisibilityMoment>("pending-visibility-moment");
+							if (current?.id !== pendingMoment?.id) return;
+							await transaction.delete("pending-visibility-moment");
+							if (!optionalMessage || !latest || !latestStillMatches) return;
+
+							const observations = await transaction.get<QueuedSearchObservation[]>("search-observations") ?? [];
+							const freshObservations = observations.filter((item) => now - item.createdAt <= SEARCH_OBSERVATION_TTL_MS);
+							if (freshObservations.length < MAX_PENDING_SEARCH_OBSERVATIONS) {
+								freshObservations.push({
+									id: crypto.randomUUID(),
+									createdAt: now,
+									message: optionalMessage,
+								});
+								await transaction.put("search-observations", freshObservations);
+							}
+						});
+					}
+
+					const latestAfterComment = await this.ctx.storage.get<StoredVisionSnapshot>("latest-vision");
+					const pendingAfterComment = await this.ctx.storage.get<PendingVisibilityMoment>("pending-visibility-moment");
+					const nextTimes: number[] = [];
+					if (pendingAfterComment) {
+						nextTimes.push(pendingAfterComment.dueAt);
+					}
+					if (latestAfterComment
+						&& latestAfterComment.snapshot.players.length === 0
+						&& typeof latestAfterComment.unseenSince === "number") {
+						nextTimes.push(latestAfterComment.unseenSince + 63_000);
+					}
+					if (nextTimes.length > 0) {
+						await this.ctx.storage.setAlarm(Math.max(Date.now() + 1_000, Math.min(...nextTimes)));
+					} else {
+						await this.ctx.storage.deleteAlarm();
+					}
+					return;
+				}
+			}
+
+			// Keep any later optional comment scheduled without delaying an
+			// earlier anxiety-triggered search.
+			pendingMoment = await this.ctx.storage.get<PendingVisibilityMoment>("pending-visibility-moment");
+			if (pendingMoment) {
+				const nextTimes = [pendingMoment.dueAt];
+				if (!currentlyVisible && typeof stored.unseenSince === "number") {
+					nextTimes.push(stored.unseenSince + 63_000);
+				}
+				await this.ctx.storage.setAlarm(Math.max(now + 1_000, Math.min(...nextTimes)));
+				return;
+			}
+
+			if (currentlyVisible || typeof stored.unseenSince !== "number") {
 				return;
 			}
 
@@ -814,12 +989,10 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 					&& now - lastClaimAt < AUTONOMOUS_SPEECH_COOLDOWN_MS) {
 					return false;
 				}
-
 				const pendingActions = await transaction.get<QueuedCompanionAction[]>("pending-actions") ?? [];
 				if (pendingActions.some((item) => item.expiresAt > now)) {
 					return false;
 				}
-
 				await transaction.put("last-initiative-claim-at", now);
 				return true;
 			});
@@ -839,16 +1012,16 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 					{ role: "system", content: COMPANION_SYSTEM_PROMPT },
 					{
 						role: "system",
-						content: `LATEST GAME PERCEPTION — AUTHORITATIVE FOR THIS MOMENT.\n${gameContext}`,
+						content: "LATEST GAME PERCEPTION — AUTHORITATIVE FOR THIS MOMENT.\n" + gameContext,
 					},
 					{ role: "system", content: AUTONOMOUS_SPEECH_PROMPT },
 					{
 						role: "system",
-						content: "You have been out of sight of the player long enough to become very worried. You are not being ordered by a script, but your own rising concern should make you seriously want to look for them. If you decide to search, the only allowed action is search_for_player with pace run. Do not claim to know where the player is.",
+						content: "You have been out of sight of the player long enough to become very worried. You are not being ordered by a script, but your own rising concern should make you seriously want to look for them. If you choose to search, the only allowed action is search_for_player with pace run. You may tell the player what you are doing, or you may begin the search silently with reply __QUIET__. Do not stay still merely because you have no words, and never claim to know where the player is.",
 					},
 					{
 						role: "user",
-						content: "You have not seen the player for a while. Do you want to go and look for them now? Reply in the exact JSON format.",
+						content: "You have not seen the player for a while. Do you want to go and look for them now? You may do so without saying anything. Reply in the exact JSON format.",
 					},
 				],
 				max_completion_tokens: 180,
@@ -886,7 +1059,8 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 
 			const reply = typeof decision.reply === "string" ? decision.reply.trim() : "";
 			const action = parseCompanionGameAction(decision.action);
-			if (!reply || reply === AUTONOMOUS_QUIET_TOKEN
+			if (!reply
+				|| (reply !== AUTONOMOUS_QUIET_TOKEN && reply.includes(AUTONOMOUS_QUIET_TOKEN))
 				|| action?.type !== "search_for_player"
 				|| action.pace !== "run") {
 				await this.ctx.storage.setAlarm(now + 20_000);
@@ -921,15 +1095,17 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 				});
 				await transaction.put("pending-actions", fresh);
 
-				const observations = await transaction.get<QueuedSearchObservation[]>("search-observations") ?? [];
-				const freshObservations = observations.filter((item) => now - item.createdAt <= SEARCH_OBSERVATION_TTL_MS);
-				if (freshObservations.length < MAX_PENDING_SEARCH_OBSERVATIONS) {
-					freshObservations.push({
-						id: crypto.randomUUID(),
-						createdAt: now,
-						message: reply,
-					});
-					await transaction.put("search-observations", freshObservations);
+				if (reply !== AUTONOMOUS_QUIET_TOKEN) {
+					const observations = await transaction.get<QueuedSearchObservation[]>("search-observations") ?? [];
+					const freshObservations = observations.filter((item) => now - item.createdAt <= SEARCH_OBSERVATION_TTL_MS);
+					if (freshObservations.length < MAX_PENDING_SEARCH_OBSERVATIONS) {
+						freshObservations.push({
+							id: crypto.randomUUID(),
+							createdAt: now,
+							message: reply,
+						});
+						await transaction.put("search-observations", freshObservations);
+					}
 				}
 				return true;
 			});
@@ -1279,20 +1455,18 @@ async function handleAutonomousThought(request: Request, env: Env): Promise<Resp
 			return jsonResponse({ spoke: false });
 		}
 		const reply = decision.reply.trim();
-		if (reply === AUTONOMOUS_QUIET_TOKEN || reply.includes(AUTONOMOUS_QUIET_TOKEN)) {
-			return jsonResponse({ spoke: false });
-		}
+		const isQuiet = reply === AUTONOMOUS_QUIET_TOKEN || reply.includes(AUTONOMOUS_QUIET_TOKEN);
 
 		const previousKurohaMessage = [...history]
 			.reverse()
 			.find((message) => message.role === "assistant")?.content;
-		if (previousKurohaMessage
+		if (!isQuiet && previousKurohaMessage
 			&& previousKurohaMessage.trim().toLowerCase() === reply.toLowerCase()) {
 			return jsonResponse({ spoke: false });
 		}
 
-		// Self-initiated movement is limited to a short walk in a direction
-		// Kuroha explicitly chose in her own structured decision.
+		// Self-initiated movement is limited to an action Kuroha explicitly
+		// chose in her own structured decision.
 		let queuedAction: CompanionGameAction | null = null;
 		const proposedAction = parseCompanionGameAction(decision.action);
 		if (proposedAction
@@ -1314,6 +1488,14 @@ async function handleAutonomousThought(request: Request, env: Env): Promise<Resp
 			if (!queuedAction) {
 				return jsonResponse({ spoke: false });
 			}
+		}
+
+		if (isQuiet) {
+			return jsonResponse({
+				spoke: false,
+				actionQueued: queuedAction !== null,
+				action: queuedAction?.type ?? null,
+			});
 		}
 
 		return jsonResponse({
