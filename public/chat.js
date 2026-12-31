@@ -123,7 +123,7 @@ function stopAutonomousSpeech() {
   }
 }
 
-function scheduleAutonomousSpeech(delayMs = 35000 + Math.random() * 25000) {
+function scheduleAutonomousSpeech(delayMs = 18000 + Math.random() * 7000) {
   stopAutonomousSpeech();
 
   if (!accessPassphrase || companionPanel.hidden || document.visibilityState !== "visible") {
@@ -223,7 +223,11 @@ function describeGameAwareness(state) {
   const location = state.location ? ` · ${state.location}` : "";
   let playerState = "game connected";
 
-  if (state.searching) {
+  if (state.searching && state.anxietyLevel === "very worried") {
+    playerState = "she's searching for you, very worried";
+  } else if (state.searching && state.anxietyLevel === "worried") {
+    playerState = "she's searching for you, worried";
+  } else if (state.searching) {
     playerState = "she's looking around";
   } else if (state.playerState === "visible") {
     playerState = "she can see you";
@@ -485,7 +489,7 @@ async function sendMessage(event) {
     messageInput.disabled = false;
     focusComposerOnDesktop();
     scrollHistoryToBottom();
-    scheduleAutonomousSpeech(35000 + Math.random() * 25000);
+    scheduleAutonomousSpeech(18000 + Math.random() * 7000);
   }
 }
 
