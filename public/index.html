@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#e9e4dc" />
   <title>Kuroha Ashimi</title>
   <style>
@@ -359,10 +359,177 @@
     }
 
     @media (max-width: 700px) {
-      .shell { width: min(100% - 24px, 760px); margin: 18px auto 0; }
-      .panel { padding: 12px; }
-      .chat-history { height: min(62vh, 560px); min-height: 250px; }
-      .message-row { max-width: 94%; }
+      html, body {
+        width: 100%;
+        min-width: 0;
+        min-height: 100%;
+      }
+
+      body {
+        min-height: 100svh;
+        overflow: hidden;
+      }
+
+      .shell {
+        display: flex;
+        flex-direction: column;
+        width: 100%;
+        height: 100svh;
+        height: 100dvh;
+        min-height: 0;
+        margin: 0;
+        padding:
+          max(12px, env(safe-area-inset-top))
+          max(12px, env(safe-area-inset-right))
+          max(12px, env(safe-area-inset-bottom))
+          max(12px, env(safe-area-inset-left));
+      }
+
+      .brand {
+        flex: 0 0 auto;
+        gap: 10px;
+        margin-bottom: 12px;
+        padding-left: 1px;
+      }
+
+      .monogram {
+        width: 42px;
+        height: 42px;
+        border-radius: 13px;
+      }
+
+      h1 { font-size: 22px; }
+      .subtitle { font-size: 11px; }
+
+      .panel {
+        min-width: 0;
+        padding: 12px;
+        border-radius: 17px;
+      }
+
+      #companion-panel:not([hidden]) {
+        display: flex;
+        flex: 1 1 auto;
+        flex-direction: column;
+        min-height: 0;
+      }
+
+      .conversation-heading {
+        flex: 0 0 auto;
+        align-items: flex-start;
+        gap: 8px;
+        padding: 1px 2px 10px;
+      }
+
+      .conversation-meta {
+        min-width: 0;
+        max-width: 68%;
+      }
+
+      .conversation-heading span {
+        font-size: 10px;
+        overflow-wrap: anywhere;
+      }
+
+      .conversation-meta .game-awareness {
+        line-height: 1.35;
+      }
+
+      .chat-history {
+        flex: 1 1 0;
+        width: 100%;
+        height: auto;
+        min-height: 120px;
+        max-height: none;
+        gap: 13px;
+        padding: 14px 2px 12px;
+        overscroll-behavior-y: contain;
+        -webkit-overflow-scrolling: touch;
+      }
+
+      .empty-state {
+        padding: 18px 10px;
+        font-size: 16px;
+      }
+
+      .message-row { max-width: 95%; }
+
+      .message-bubble {
+        padding: 10px 13px;
+        font-size: 14px;
+        line-height: 1.6;
+      }
+
+      .composer {
+        flex: 0 0 auto;
+        min-width: 0;
+        gap: 6px;
+        margin-top: 7px;
+        padding: 6px;
+      }
+
+      #message-input {
+        min-width: 0;
+        min-height: 44px;
+        max-height: 112px;
+        padding: 10px 9px;
+        font-size: 16px;
+        line-height: 1.4;
+      }
+
+      #send-button, .primary-button {
+        min-height: 44px;
+        padding: 0 14px;
+        border-radius: 10px;
+      }
+
+      .status { margin-top: 7px; }
+
+      .bridge-tools {
+        flex: 0 0 auto;
+        gap: 7px;
+        margin: 7px 2px 0;
+      }
+
+      #bridge-test-button {
+        min-height: 40px;
+        padding: 8px 10px;
+      }
+
+      #bridge-test-status { flex: 1 1 140px; }
+      .footnote { margin: 7px 2px 0; font-size: 10px; }
+
+      #access-input {
+        min-height: 46px;
+        font-size: 16px;
+      }
+
+      .unlock-actions .primary-button { min-width: 96px; }
+    }
+
+    @media (max-width: 380px) {
+      .shell {
+        padding:
+          max(9px, env(safe-area-inset-top))
+          max(9px, env(safe-area-inset-right))
+          max(9px, env(safe-area-inset-bottom))
+          max(9px, env(safe-area-inset-left));
+      }
+
+      .panel { padding: 10px; }
+      .conversation-heading strong { font-size: 15px; }
+      .conversation-meta { max-width: 70%; }
+      #send-button { padding: 0 11px; }
+      .message-row { max-width: 98%; }
+    }
+
+    @media (max-width: 700px) and (max-height: 520px) {
+      .brand { margin-bottom: 7px; }
+      .monogram { width: 36px; height: 36px; }
+      .panel { padding: 9px; }
+      .conversation-heading { padding-bottom: 7px; }
+      .chat-history { min-height: 70px; padding-top: 8px; padding-bottom: 8px; }
+      .footnote { display: none; }
     }
 
     @media (prefers-reduced-motion: reduce) {
@@ -423,6 +590,6 @@
       <p class="footnote">Messages stay visible here until you refresh or close this page. No conversation transcript is saved.</p>
     </section>
   </main>
-  <script src="chat.js?v=autonomous-kuroha-2"></script>
+  <script src="chat.js?v=mobile-keyboard-1"></script>
 </body>
 </html>
