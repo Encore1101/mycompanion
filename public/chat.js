@@ -76,7 +76,6 @@ async function requestAutonomousSpeech() {
   }
 
   isAutonomousSpeechProcessing = true;
-  setThinking(true);
 
   try {
     const response = await fetch("/api/companion/initiative", {
@@ -131,7 +130,6 @@ async function requestAutonomousSpeech() {
     // Autonomous checks are deliberately quiet when the service is unavailable.
     console.warn("Kuroha's autonomous conversation check failed:", error);
   } finally {
-    setThinking(false);
     isAutonomousSpeechProcessing = false;
     scheduleAutonomousSpeech();
   }
@@ -182,6 +180,7 @@ async function refreshGameAwareness() {
 
     if (response.status === 401) {
       stopGameAwarenessPolling();
+      stopAutonomousSpeech();
       accessPassphrase = "";
       conversationContext = [];
       companionPanel.hidden = true;
