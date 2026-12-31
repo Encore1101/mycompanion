@@ -230,12 +230,12 @@ function answerPlayerVisibilityQuestion(
 		return "I don't see you around me right now.";
 	}
 	if (nearest.visible) {
-		return `Yeah, you're right there—about ${nearest.distance.toFixed(1)} studs away.`;
+		return "Yeah, you're right there.";
 	}
 	if (nearest.inFieldOfView && !nearest.lineOfSight) {
-		return `You're close—about ${nearest.distance.toFixed(1)} studs away. There's something between us.`;
+		return "You're close. There's something between us.";
 	}
-	return `You're nearby, about ${nearest.distance.toFixed(1)} studs away.`;
+	return "You're nearby.";
 }
 
 function formatVisionContext(stored: StoredVisionSnapshot | null): string | null {
@@ -247,10 +247,10 @@ function formatVisionContext(stored: StoredVisionSnapshot | null): string | null
 	const nearest = [...snapshot.players].sort((a, b) => a.distance - b.distance)[0];
 	const playerDescription = nearest
 		? nearest.visible
-			? `You can see the player clearly. They are about ${nearest.distance.toFixed(1)} studs away.`
+			? "You can see the player clearly, nearby."
 			: nearest.inFieldOfView && !nearest.lineOfSight
-				? `The player is close, about ${nearest.distance.toFixed(1)} studs away. Something is between you and them.`
-				: `The player is nearby, about ${nearest.distance.toFixed(1)} studs away. You know where they are, even though they are not directly in front of you.`
+				? "The player is close by. Something is between you and them."
+				: "The player is nearby. You know where they are, even though they are not directly in front of you."
 		: "You don't currently sense a player nearby.";
 
 	return [
