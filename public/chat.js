@@ -29,6 +29,8 @@ let isProcessing = false;
 let isBridgeTestProcessing = false;
 let isGameAwarenessRefreshing = false;
 let gameAwarenessTimer = null;
+let autonomousSpeechTimer = null;
+let isAutonomousSpeechProcessing = false;
 
 function setStatus(element, message, isError = false) {
   element.textContent = message;
@@ -40,6 +42,106 @@ function stopGameAwarenessPolling() {
     window.clearInterval(gameAwarenessTimer);
     gameAwarenessTimer = null;
   }
+}
+
+function stopAutonomousSpeech() {
+  if (autonomousSpeechTimer !== null) {
+    window.clearTimeout(autonomousSpeechTimer);
+    autonomousSpeechTimer = null;
+  }
+}
+
+function scheduleAutonomousSpeech(delayMs = 35000 + Math.random() * 25000) {
+  stopAutonomousSpeech();
+
+  if (!accessPassphrase || companionPanel.hidden || document.visibilityState !== "visible") {
+    return;
+  }
+
+  autonomousSpeechTimer = window.setTimeout(requestAutonomousSpeech, delayMs);
+}
+
+async function requestAutonomousSpeech() {
+  autonomousSpeechTimer = null;
+
+  if (!accessPassphrase || companionPanel.hidden || document.visibilityState !== "visible") {
+    return;
+  }
+
+  // Let the player finish typing or sending a message before Kuroha takes
+  // the conversational turn herself.
+  if (isProcessing || isAutonomousSpeechProcessing || messageInput.value.trim()) {
+    scheduleAutonomousSpeech(10000);
+    return;
+  }
+
+  isAutonomousSpeechProcessing = true;
+  setThinking(true);
+
+  try {
+    const response = await fetch("/api/companion/initiative", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${accessPassphrase}`,
+      },
+      body: JSON.stringify({
+        messages: conversationContext.slice(-8),
+      }),
+      cache: "no-store",
+    });
+    const result = await response.json().catch(() => ({}));
+
+    if (response.status === 401) {
+      stopGameAwarenessPolling();
+      stopAutonomousSpeech();
+      accessPassphrase = "";
+      conversationContext = [];
+      companionPanel.hidden = true;
+      unlockPanel.hidden = false;
+      setStatus(unlockStatus, "Your session expired. Please unlock again.", true);
+      return;
+    }
+
+    if (!response.ok) {
+      throw new Error(
+        typeof result.error === "string"
+          ? result.error
+          : "Kuroha couldn't start a conversation just now.",
+      );
+    }
+
+    if (result.spoke === true && typeof result.reply === "string" && result.reply.trim()) {
+      const reply = result.reply.trim();
+      const lastMessage = conversationContext[conversationContext.length - 1];
+
+      // The Worker already filters exact repeats. Keep a second small guard
+      // here so the page never displays the same consecutive Kuroha message.
+      if (!(lastMessage?.role === "assistant"
+        && lastMessage.content.trim().toLowerCase() === reply.toLowerCase())) {
+        conversationContext = [
+          ...conversationContext,
+          { role: "assistant", content: reply },
+        ].slice(-8);
+
+        appendMessage("assistant", reply);
+      }
+    }
+  } catch (error) {
+    // Autonomous checks are deliberately quiet when the service is unavailable.
+    console.warn("Kuroha's autonomous conversation check failed:", error);
+  } finally {
+    setThinking(false);
+    isAutonomousSpeechProcessing = false;
+    scheduleAutonomousSpeech();
+  }
+}
+
+function startAutonomousSpeech() {
+  stopAutonomousSpeech();
+  // Give the player a little time to settle into the page before Kuroha
+  // considers starting a conversation herself.
+  scheduleAutonomousSpeech(18000);
 }
 
 function describeGameAwareness(state) {
@@ -178,6 +280,7 @@ async function unlock(event) {
     unlockPanel.hidden = true;
     companionPanel.hidden = false;
     startGameAwarenessPolling();
+    startAutonomousSpeech();
     messageInput.focus();
   } catch (error) {
     setStatus(
@@ -227,7 +330,7 @@ function setThinking(isThinking) {
 async function sendMessage(event) {
   event.preventDefault();
   const text = messageInput.value.trim();
-  if (!text || isProcessing || !accessPassphrase) return;
+  if (!text || isProcessing || isAutonomousSpeechProcessing || !accessPassphrase) return;
 
   isProcessing = true;
   sendButton.disabled = true;
@@ -308,6 +411,7 @@ async function sendMessage(event) {
     messageInput.disabled = false;
     messageInput.focus();
     scrollHistoryToBottom();
+    scheduleAutonomousSpeech(35000 + Math.random() * 25000);
   }
 }
 
@@ -318,6 +422,11 @@ bridgeTestButton.addEventListener("click", sendBridgeTest);
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") {
     refreshGameAwareness();
+    if (accessPassphrase && !companionPanel.hidden) {
+      scheduleAutonomousSpeech(12000);
+    }
+  } else {
+    stopAutonomousSpeech();
   }
 });
 
