@@ -429,6 +429,10 @@ type CompanionGameAction =
 	| { type: "stop_following" }
 	| { type: "turn_away" }
 	| { type: "face_player" }
+	| { type: "turn_left" }
+	| { type: "turn_right" }
+	| { type: "turn_180" }
+	| { type: "turn_360" }
 	| { type: "stop_moving" }
 	| { type: "walk_toward"; direction: CompanionWalkDirection };
 
