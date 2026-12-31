@@ -1,10 +1,10 @@
 /**
  * Kuroha's private external conversation page.
  *
- * The visible conversation and short model context live only in page memory.
- * Nothing is written to localStorage, sessionStorage, cookies, or a database.
- * The UI shows the full current-session transcript; the model receives only
- * the most recent four exchanges to keep requests bounded.
+ * The visible transcript and recent chat context live only in page memory.
+ * The raw conversation is not persisted. Kuroha separately keeps a compact,
+ * selected set of long-term memories in her private Durable Object storage.
+ * The model receives only the most recent four exchanges plus those memories.
  */
 const unlockPanel = document.getElementById("unlock-panel");
 const companionPanel = document.getElementById("companion-panel");
