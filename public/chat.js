@@ -32,6 +32,14 @@ let gameAwarenessTimer = null;
 let autonomousSpeechTimer = null;
 let isAutonomousSpeechProcessing = false;
 
+function focusComposerOnDesktop() {
+  // Avoid popping up the software keyboard when a phone unlocks or sends.
+  // Desktop users still get the convenient keyboard focus.
+  if (window.matchMedia("(hover: hover) and (pointer: fine)").matches) {
+    messageInput.focus();
+  }
+}
+
 function setStatus(element, message, isError = false) {
   element.textContent = message;
   element.classList.toggle("error", isError);
@@ -280,7 +288,7 @@ async function unlock(event) {
     companionPanel.hidden = false;
     startGameAwarenessPolling();
     startAutonomousSpeech();
-    messageInput.focus();
+    focusComposerOnDesktop();
   } catch (error) {
     setStatus(
       unlockStatus,
@@ -409,7 +417,7 @@ async function sendMessage(event) {
     isProcessing = false;
     sendButton.disabled = false;
     messageInput.disabled = false;
-    messageInput.focus();
+    focusComposerOnDesktop();
     scrollHistoryToBottom();
     scheduleAutonomousSpeech(35000 + Math.random() * 25000);
   }
