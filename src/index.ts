@@ -337,49 +337,62 @@ function answerPlayerVisibilityQuestion(
 	return "Yeah, I can see you.";
 }
 
-function describePlatformLocation(x: number, z: number): string {
-	// Kuroha's roaming area is centered on the world origin and capped at 500 x 500 studs.
-	// Describe her position in familiar spatial terms, never as coordinates.
-	const edgeThreshold = 205;
-	const middleThreshold = 45;
-	const nearXEdge = Math.abs(x) >= edgeThreshold;
-	const nearZEdge = Math.abs(z) >= edgeThreshold;
-	const horizontal = x > middleThreshold ? "right" : x < -middleThreshold ? "left" : null;
-	const depth = z > middleThreshold ? "far" : z < -middleThreshold ? "near" : null;
+function describePlatformLocation(snapshot: GameVisionSnapshot): string {
+	const position = snapshot.platformLocalPosition;
+	const size = snapshot.platformSize;
+	if (!position || !size) {
+		return "somewhere on the platform, though I can't place myself relative to its edges right now";
+	}
 
-	if (Math.abs(x) <= middleThreshold && Math.abs(z) <= middleThreshold) {
+	// All directions are measured in the platform's own local orientation.
+	// Positive X is right; negative X is left; positive Z is far; negative Z is near.
+	const halfWidth = size.x * 0.5;
+	const halfDepth = size.z * 0.5;
+	const x = position.x;
+	const z = position.z;
+	const distanceToXEdge = halfWidth - Math.abs(x);
+	const distanceToZEdge = halfDepth - Math.abs(z);
+	const nearXEdge = distanceToXEdge <= Math.min(38, halfWidth * 0.15);
+	const nearZEdge = distanceToZEdge <= Math.min(38, halfDepth * 0.15);
+	const atXEdge = distanceToXEdge <= 12;
+	const atZEdge = distanceToZEdge <= 12;
+	const middleX = halfWidth * 0.18;
+	const middleZ = halfDepth * 0.18;
+	const horizontal = x > middleX ? "right" : x < -middleX ? "left" : null;
+	const depth = z > middleZ ? "far" : z < -middleZ ? "near" : null;
+
+	if (Math.abs(x) <= middleX && Math.abs(z) <= middleZ) {
 		return "right in the middle of the platform";
 	}
 
 	if (nearXEdge && nearZEdge) {
 		const side = x >= 0 ? "right-hand" : "left-hand";
 		const end = z >= 0 ? "far" : "near";
-		return `close to the ${side} corner at the ${end} side`;
+		const closeness = atXEdge && atZEdge ? "right at" : "close to";
+		return `${closeness} the ${side} corner at the ${end} side`;
 	}
 
 	if (nearXEdge) {
 		const side = x >= 0 ? "right" : "left";
+		const closeness = atXEdge ? "at" : "close to";
 		return depth
-			? `near the ${side} edge, toward the ${depth} side`
-			: `near the ${side} edge`;
+			? `${closeness} the ${side} edge, toward the ${depth} side`
+			: `${closeness} the ${side} edge`;
 	}
 
 	if (nearZEdge) {
 		const end = z >= 0 ? "far" : "near";
+		const closeness = atZEdge ? "at" : "close to";
 		return horizontal
-			? `near the ${end} edge, a little toward the ${horizontal}`
-			: `near the ${end} edge`;
+			? `${closeness} the ${end} edge, a little toward the ${horizontal}`
+			: `${closeness} the ${end} edge`;
 	}
 
 	if (horizontal && depth) {
 		return `a little to the ${horizontal} of the middle, toward the ${depth} side`;
 	}
-	if (horizontal) {
-		return `a little to the ${horizontal} of the middle`;
-	}
-	if (depth) {
-		return `a little toward the ${depth} side from the middle`;
-	}
+	if (horizontal) return `a little to the ${horizontal} of the middle`;
+	if (depth) return `a little toward the ${depth} side from the middle`;
 	return "not far from the middle of the platform";
 }
 
@@ -392,10 +405,7 @@ function answerLocationQuestion(userMessage: string, snapshot: GameVisionSnapsho
 		return "I'm not quite sure where I am just now.";
 	}
 
-	const location = describePlatformLocation(
-		snapshot.companionPosition.x,
-		snapshot.companionPosition.z,
-	);
+	const location = describePlatformLocation(snapshot);
 	return `I'm ${location}.`;
 }
 
@@ -434,10 +444,7 @@ function formatVisionContext(stored: StoredVisionSnapshot | null): string | null
 			+ " seconds. Your current anxiety is " + anxietyLevel + " (" + anxietyPercent
 			+ "/100), moderated by your " + absenceMood + " mood. Let this feeling influence your natural tone and decisions, but do not turn it into knowledge of the player's location.";
 
-	const relativeLocation = describePlatformLocation(
-		snapshot.companionPosition.x,
-		snapshot.companionPosition.z,
-	);
+	const relativeLocation = describePlatformLocation(snapshot);
 	const movementDescription = snapshot.isSearchingForPlayer && snapshot.companionRunning
 		? "You are currently running around, looking for the player. Do not start another search while this search is in progress."
 		: snapshot.isSearchingForPlayer
