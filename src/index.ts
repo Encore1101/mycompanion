@@ -221,8 +221,8 @@ function answerPlayerVisibilityQuestion(
 	snapshot: GameVisionSnapshot | null,
 ): string | null {
 	const normalized = userMessage.toLowerCase();
-	const asksAboutSeeing = /\b(see|seeing|spot|notice|looking at)\b/.test(normalized)
-		&& /\b(me|my avatar|my character|my player)\b/.test(normalized)
+	const asksAboutSeeing = /\b(see|seeing|spot|notice|looking at|field of view|fov|in your view|outside your view)\b/.test(normalized)
+		&& /\b(i|me|my avatar|my character|my player)\b/.test(normalized)
 		&& /\b(can|could|do|does|are|am|still|able)\b/.test(normalized);
 	if (!asksAboutSeeing) return null;
 
