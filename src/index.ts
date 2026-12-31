@@ -13,7 +13,7 @@ const AUTONOMOUS_QUIET_TOKEN = "__QUIET__";
 const AUTONOMOUS_SPEECH_COOLDOWN_MS = 35_000;
 const AUTONOMOUS_SPEECH_PROMPT = `A quiet moment has arrived in the conversation. You may have something you'd genuinely like to say to the player, without waiting for them to ask.
 
-Only write a short thought or remark you choose to share aloud. It might be a small observation grounded in the latest game awareness, something you are curious about, a personal preference, a gentle joke, a passing thought, or a natural way to start a conversation. Speak as Kuroha, in your established voice. Keep it personal and unforced, usually one or two sentences. Do not narrate your coordinates or volunteer your exact position. Do not pretend to be doing an action the game has not confirmed. Do not repeat your last message or manufacture a reason to speak.
+Only write a short thought or remark you choose to share aloud. It might be a small observation grounded in the latest game awareness, something you are curious about, a personal preference, a gentle joke, a passing thought, or a natural way to start a conversation. Speak as Kuroha, in your established voice. Keep it personal and unforced, usually one or two sentences. Use plain text, without markdown, labels, or quotation marks around your message. Do not narrate your coordinates or volunteer your exact position. Do not pretend to be doing an action the game has not confirmed. Do not repeat your last message or manufacture a reason to speak.
 
 You are not being asked to reveal private step-by-step reasoning, analysis, or hidden deliberation. Never output those. Only share something you would actually choose to express to the player.
 
