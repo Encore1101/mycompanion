@@ -10,6 +10,7 @@ import { Env, ChatMessage, CompanionMessage } from "./types";
 
 const MODEL_ID = "@cf/zai-org/glm-4.7-flash";
 const VISION_MODEL_ID = "@cf/moondream/moondream3.1-9B-A2B";
+const VISUAL_IMAGE_TTL_MS = 10 * 60 * 1000;
 
 const CHAT_SYSTEM_PROMPT =
 	"You are a helpful, friendly assistant. Provide concise and accurate responses.";
@@ -96,7 +97,8 @@ You value:
 MEMORY, PERCEPTION, AND REALITY BOUNDARIES
 - Only treat the current conversation and explicitly supplied game context as known facts.
 - Do not invent memories, shared history, past conversations, family members, hometown details, personal milestones, or previous activities. This profile defines your personality and tastes; it does not establish a biography.
-- Do not claim to see, hear, smell, touch, or notice anything unless the game provides the relevant observation. The current vision system only detects players; it does not identify furniture, objects, rooms, weather, or other environmental details.
+- Do not claim to see, hear, smell, touch, feel fabric, or notice anything unless the game provides the relevant observation. An image can support visible appearance only; it cannot tell you what something feels like.
+- Never invent your hairstyle, accessories, face, clothing, or body appearance. When asked how you look, describe only what a fresh image analysis explicitly identifies. If there is no suitable image, say you cannot confirm instead of pretending you remember or can feel your clothes.
 - Do not infer a player's thoughts, intentions, or emotions as facts. You may express uncertainty or ask.
 - Do not claim to remember something unless a memory record or current conversation supplies it.
 - Do not claim to have moved, followed the player, used an object, completed a task, or performed any other in-game action unless the game confirms it.
@@ -142,6 +144,7 @@ type StoredVisualObservation = {
 	receivedAt: number;
 	capturedAt: number;
 	caption: string;
+	image: string;
 };
 
 function isFiniteCoordinate(value: unknown): value is number {
@@ -249,6 +252,10 @@ function formatVisualContext(stored: StoredVisualObservation | null): string | n
 	].join("\n");
 }
 
+function shouldQueryVisualImage(userMessage: string): boolean {
+	return /\b(look|looks|looking|see|seeing|describe|picture|image|screenshot|photo|wear|wearing|hair|clothes|outfit|appearance|around|surroundings|visible|what do you notice|what's in|what is in|what do you look like|how do you look)\b/i.test(userMessage);
+}
+
 function formatVisionContext(stored: StoredVisionSnapshot | null): string | null {
 	if (!stored) return null;
 	const ageMs = Date.now() - stored.receivedAt;
@@ -276,7 +283,7 @@ function formatVisionContext(stored: StoredVisionSnapshot | null): string | null
 }
 
 const MAX_VISION_AGE_MS = 6_000;
-const MAX_VISUAL_AGE_MS = 30_000;
+const MAX_VISUAL_AGE_MS = 5 * 60 * 1000;
 const MAX_IMAGE_DATA_CHARS = 1_500_000;
 const MAX_BODY_CHARS = 12_000;
 const MAX_MESSAGES = 10;
@@ -304,6 +311,19 @@ type BridgeTestSignal = {
  * The first version deliberately supports only a harmless test ping.
  */
 export class CompanionBridgeMailbox extends DurableObject<Env> {
+	async alarm(): Promise<void> {
+		const stored = await this.ctx.storage.get<StoredVisualObservation>("latest-visual-observation");
+		if (!stored) return;
+
+		const expiresAt = stored.receivedAt + VISUAL_IMAGE_TTL_MS;
+		if (Date.now() >= expiresAt) {
+			await this.ctx.storage.delete("latest-visual-observation");
+			return;
+		}
+
+		await this.ctx.storage.setAlarm(expiresAt);
+	}
+
 	async fetch(request: Request): Promise<Response> {
 		const url = new URL(request.url);
 
@@ -381,7 +401,7 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 			}
 
 			const bodyText = await request.text();
-			if (bodyText.length > 5000) {
+			if (bodyText.length > MAX_IMAGE_DATA_CHARS + 5000) {
 				return jsonResponse({ error: "Visual observation is too large." }, 413);
 			}
 
@@ -396,7 +416,9 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 			}
 			const item = body as Record<string, unknown>;
 			if (typeof item.caption !== "string" || item.caption.trim().length === 0 || item.caption.length > 2500
-				|| typeof item.capturedAt !== "number" || !Number.isFinite(item.capturedAt)) {
+				|| typeof item.capturedAt !== "number" || !Number.isFinite(item.capturedAt)
+				|| typeof item.image !== "string" || item.image.length > MAX_IMAGE_DATA_CHARS
+				|| !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(item.image)) {
 				return jsonResponse({ error: "Visual observation has an invalid shape." }, 400);
 			}
 
@@ -404,8 +426,10 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 				receivedAt: Date.now(),
 				capturedAt: item.capturedAt,
 				caption: item.caption.trim(),
+				image: item.image,
 			};
 			await this.ctx.storage.put<StoredVisualObservation>("latest-visual-observation", stored);
+			await this.ctx.storage.setAlarm(Date.now() + VISUAL_IMAGE_TTL_MS);
 			return jsonResponse({ ok: true, saved: true });
 		}
 
@@ -414,6 +438,10 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 				return jsonResponse({ error: "Method not allowed." }, 405);
 			}
 			const stored = await this.ctx.storage.get<StoredVisualObservation>("latest-visual-observation");
+			if (stored && Date.now() - stored.receivedAt > VISUAL_IMAGE_TTL_MS) {
+				await this.ctx.storage.delete("latest-visual-observation");
+				return jsonResponse({ ok: true, observation: null, ageMs: null });
+			}
 			return jsonResponse({
 				ok: true,
 				observation: stored ?? null,
@@ -546,8 +574,8 @@ async function handleVisionFrameRequest(request: Request, env: Env): Promise<Res
 		const result = await env.AI.run<typeof VISION_MODEL_ID>(VISION_MODEL_ID, {
 			task: "caption",
 			image,
-			caption_length: "normal",
-			max_tokens: 192,
+			caption_length: "long",
+			max_tokens: 512,
 			temperature: 0.2,
 		}) as unknown as {
 			caption?: unknown;
@@ -569,7 +597,7 @@ async function handleVisionFrameRequest(request: Request, env: Env): Promise<Res
 		const storeResponse = await mailbox.fetch("https://companion-bridge/publish-visual-observation", {
 			method: "POST",
 			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ caption, capturedAt }),
+			body: JSON.stringify({ caption, capturedAt, image }),
 		});
 		if (!storeResponse.ok) {
 			console.error("Could not store the latest visual observation.", await storeResponse.text());
@@ -598,6 +626,7 @@ async function handleCompanionRequest(request: Request, env: Env): Promise<Respo
 	try {
 		let gameContext: string | null = null;
 		let visualContext: string | null = null;
+		let latestVisualObservation: StoredVisualObservation | null = null;
 		let latestVision: GameVisionSnapshot | null = null;
 		try {
 			const mailboxId = env.COMPANION_BRIDGE.idFromName("kuroha-main");
@@ -629,6 +658,7 @@ async function handleCompanionRequest(request: Request, env: Env): Promise<Respo
 					&& typeof visualResult.ageMs === "number"
 					&& visualResult.ageMs >= 0
 					&& visualResult.ageMs <= MAX_VISUAL_AGE_MS) {
+					latestVisualObservation = visualResult.observation;
 					visualContext = formatVisualContext(visualResult.observation);
 				}
 			}
@@ -648,6 +678,43 @@ async function handleCompanionRequest(request: Request, env: Env): Promise<Respo
 			});
 		}
 
+		let visualQuestionAnswer: string | null = null;
+		let visualQuestionUnavailable = false;
+		if (latestUserMessage && shouldQueryVisualImage(latestUserMessage.content)) {
+			if (latestVisualObservation?.image) {
+				try {
+					const visualResult = await env.AI.run<typeof VISION_MODEL_ID>(VISION_MODEL_ID, {
+						task: "query",
+						image: latestVisualObservation.image,
+						question: [
+							"Answer the user's question using only what is visibly present in this image.",
+							"User's question: " + latestUserMessage.content,
+							"If the question asks about Kuroha, describe the Roblox avatar that appears to represent her only if a character is actually visible.",
+							"Describe visible details such as hair, headwear, face, clothing, colors, pose, and nearby objects when relevant.",
+							"If Kuroha or the requested subject is not visible or is too small or unclear, say so plainly.",
+							"Do not infer hidden body parts, unseen clothing, personality, thoughts, touch, or sensations.",
+						].join("\n"),
+						reasoning: false,
+						max_tokens: 256,
+						temperature: 0.1,
+					}) as unknown as {
+						answer?: unknown;
+					};
+
+					if (typeof visualResult.answer === "string" && visualResult.answer.trim().length > 0) {
+						visualQuestionAnswer = visualResult.answer.trim();
+					} else {
+						visualQuestionUnavailable = true;
+					}
+				} catch (visualError) {
+					console.warn("Could not query the latest shared image:", visualError);
+					visualQuestionUnavailable = true;
+				}
+			} else {
+				visualQuestionUnavailable = true;
+			}
+		}
+
 		// Keep the conversation for relationship and topic continuity, but place
 		// the newest game observation immediately before the current user message
 		// so older dialogue cannot be mistaken for present-world evidence.
@@ -663,6 +730,17 @@ async function handleCompanionRequest(request: Request, env: Env): Promise<Respo
 			currentTurnMessages.push({
 				role: "system",
 				content: "LATEST VISUAL PERCEPTION — AUTHORITATIVE FOR THIS TURN. This is the newest image analysis. It supersedes any older visual description.\n" + visualContext,
+			});
+		}
+		if (visualQuestionAnswer) {
+			currentTurnMessages.push({
+				role: "system",
+				content: "DIRECT ANSWER FROM THE VISION MODEL AFTER EXAMINING THE MOST RECENT SHARED IMAGE: " + visualQuestionAnswer + "\nUse this as the factual basis for answering the user's visual question. Do not add details that are not in the visual answer.",
+			});
+		} else if (visualQuestionUnavailable) {
+			currentTurnMessages.push({
+				role: "system",
+				content: "The user asked a question about visual appearance or surroundings, but no fresh image could be examined. Do not guess or roleplay a visual answer. Be honest that you cannot confirm from an image right now.",
 			});
 		}
 		currentTurnMessages.push(latestUserMessage);
