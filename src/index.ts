@@ -767,6 +767,23 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 				return jsonResponse({ error: "Method not allowed." }, 405);
 			}
 
+			// Never carry an old action into a later Roblox session. If the
+			// vision heartbeat is stale, discard the entire pending mailbox.
+			const latestVision = await this.ctx.storage.get<StoredVisionSnapshot>("latest-vision");
+			if (!latestVision || Date.now() - latestVision.receivedAt > MAX_VISION_AGE_MS) {
+				await this.ctx.storage.transaction(async (transaction) => {
+					await transaction.delete("pending");
+					await transaction.delete("pending-actions");
+					await transaction.delete("search-observations");
+				});
+				return jsonResponse({
+					ok: true,
+					command: null,
+					actions: [],
+					gameRunning: false,
+				});
+			}
+
 			const signal = await this.ctx.storage.get<BridgeTestSignal>("pending");
 			if (signal) {
 				await this.ctx.storage.delete("pending");
