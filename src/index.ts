@@ -9,7 +9,7 @@ import { DurableObject } from "cloudflare:workers";
 import { Env, ChatMessage, CompanionMessage } from "./types";
 
 const MODEL_ID = "@cf/zai-org/glm-4.7-flash";
-const VISION_MODEL_ID = "@cf/moondream/moondream3.1-9B-A2B";
+const VISION_MODEL_ID = "@cf/qwen/qwen3.8-27b";
 const VISUAL_IMAGE_TTL_MS = 10 * 60 * 1000;
 
 const CHAT_SYSTEM_PROMPT =
@@ -641,12 +641,34 @@ async function handleVisionFrameRequest(request: Request, env: Env): Promise<Res
 
 	try {
 		const result = await env.AI.run<typeof VISION_MODEL_ID>(VISION_MODEL_ID, {
-			task: "query",
-			image,
-			question: "Describe this image clearly and accurately. Identify the main visible subjects, their appearance and clothing, their positions, and the surrounding scene. Do not guess details that cannot be seen.",
-			reasoning: false,
-			max_tokens: 384,
+			messages: [
+				{
+					role: "system",
+					content: [
+						"You are a careful visual observer describing a screenshot from a 3D game.",
+						"Report only details that are actually visible. Do not invent objects, clothing, colors, poses, or background details.",
+						"Separate what is clearly visible from what is uncertain. If something is too small, obscured, or blurry, say so.",
+						"Describe the visible characters and scene using concrete visual details and spatial relationships.",
+						"Do not assume which character is Kuroha unless the image makes that clear.",
+					].join(" "),
+				},
+				{
+					role: "user",
+					content: [
+						{
+							type: "text",
+							text: "Describe what is actually visible in this game screenshot. Prioritize the characters, their hair, face, accessories, clothing, pose, and the nearby environment. Be precise and cautious.",
+						},
+						{
+							type: "image_url",
+							image_url: { url: image },
+						},
+					],
+				},
+			],
+			max_completion_tokens: 512,
 			temperature: 0.1,
+			reasoning_effort: "low",
 			stream: false,
 		}) as unknown;
 
@@ -752,47 +774,35 @@ async function handleCompanionRequest(request: Request, env: Env): Promise<Respo
 			if (latestVisualObservation?.image) {
 				try {
 					const visualResult = await env.AI.run<typeof VISION_MODEL_ID>(VISION_MODEL_ID, {
-						task: "query",
-						image: latestVisualObservation.image,
-						question: [
-							"Answer the user's question using only what is visibly present in this image.",
-							"User's question: " + latestUserMessage.content,
-							"If the question asks about Kuroha, describe the Roblox avatar that appears to represent her only if a character is actually visible.",
-							"Describe visible details such as hair, headwear, face, clothing, colors, pose, and nearby objects when relevant.",
-							"If Kuroha or the requested subject is not visible or is too small or unclear, say so plainly.",
-							"Do not infer hidden body parts, unseen clothing, personality, thoughts, touch, or sensations.",
-						].join("\n"),
-						reasoning: false,
-						max_tokens: 256,
+						messages: [
+							{
+								role: "system",
+								content: [
+									"Answer carefully using only visible evidence in the supplied game screenshot.",
+									"Do not invent details or fill gaps with assumptions.",
+									"If the requested subject is not clearly visible, say that you cannot identify it.",
+									"When describing a character, report only visible hair, face, headwear, clothing, colors, pose, and position.",
+									"Do not infer unseen body parts, hidden clothing, feelings, touch, or sensations.",
+								].join(" "),
+							},
+							{
+								role: "user",
+								content: [
+									{ type: "text", text: latestUserMessage.content },
+									{
+										type: "image_url",
+										image_url: { url: latestVisualObservation.image },
+									},
+								],
+							},
+						],
+						max_completion_tokens: 384,
 						temperature: 0.1,
-					}) as unknown as {
-						answer?: unknown;
-						response?: unknown;
-						description?: unknown;
-						caption?: unknown;
-						result?: unknown;
-						output?: unknown;
-					};
+						reasoning_effort: "low",
+						stream: false,
+					}) as unknown;
 
-					const nestedQueryResult = visualResult.result && typeof visualResult.result === "object"
-						? visualResult.result as Record<string, unknown>
-						: null;
-					const nestedQueryOutput = visualResult.output && typeof visualResult.output === "object"
-						? visualResult.output as Record<string, unknown>
-						: null;
-					const answerCandidates = [
-						visualResult.answer,
-						visualResult.response,
-						visualResult.description,
-						visualResult.caption,
-						nestedQueryResult?.answer,
-						nestedQueryResult?.response,
-						nestedQueryOutput?.answer,
-						nestedQueryOutput?.response,
-					];
-					visualQuestionAnswer = answerCandidates.find(
-						(value): value is string => typeof value === "string" && value.trim().length > 0,
-					)?.trim() ?? null;
+					visualQuestionAnswer = extractVisionText(visualResult);
 					if (!visualQuestionAnswer) {
 						console.warn("Vision query returned no recognized answer text.", {
 							outputKeys: Object.keys(visualResult),
