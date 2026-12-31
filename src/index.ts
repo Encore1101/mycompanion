@@ -956,6 +956,9 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 			if (!stored) return;
 
 			const currentlyVisible = stored.snapshot.players.length > 0;
+			const persistentMemoryContext = formatCompanionMemoryContext(
+				await this.ctx.storage.get<CompanionMemoryItem[]>("companion-memories") ?? [],
+			);
 			let pendingMoment = await this.ctx.storage.get<PendingVisibilityMoment>("pending-visibility-moment");
 
 			// A loss/found reaction, when one was randomly selected, waits first.
@@ -1008,6 +1011,9 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 					const result = await this.env.AI.run<typeof MODEL_ID>(MODEL_ID, {
 						messages: [
 							{ role: "system", content: COMPANION_SYSTEM_PROMPT },
+							...(persistentMemoryContext
+								? [{ role: "system" as const, content: persistentMemoryContext }]
+								: []),
 							{
 								role: "system",
 								content: "LATEST GAME PERCEPTION — AUTHORITATIVE FOR THIS MOMENT.\n" + gameContext,
@@ -1174,6 +1180,9 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 			const result = await this.env.AI.run<typeof MODEL_ID>(MODEL_ID, {
 				messages: [
 					{ role: "system", content: COMPANION_SYSTEM_PROMPT },
+					...(persistentMemoryContext
+						? [{ role: "system" as const, content: persistentMemoryContext }]
+						: []),
 					{
 						role: "system",
 						content: "LATEST GAME PERCEPTION — AUTHORITATIVE FOR THIS MOMENT.\n" + gameContext,
@@ -1219,7 +1228,7 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 			}
 
 			const reply = typeof decision.reply === "string"
-				? decision.reply.trim()
+				? enforceWordLimit(decision.reply.trim(), 60)
 				: AUTONOMOUS_QUIET_TOKEN;
 			const isQuiet = reply === AUTONOMOUS_QUIET_TOKEN || reply.includes(AUTONOMOUS_QUIET_TOKEN);
 			const parsedAction = parseCompanionGameAction(decision.action);
@@ -1243,6 +1252,7 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 			// model was deciding. Never queue a stale search or wandering step.
 			const latest = await this.ctx.storage.get<StoredVisionSnapshot>("latest-vision");
 			if (!latest
+				|| Date.now() - latest.receivedAt > MAX_VISION_AGE_MS
 				|| latest.snapshot.players.length > 0
 				|| latest.unseenSince !== stored.unseenSince) {
 				if (latest?.snapshot.players.length) {
@@ -1449,7 +1459,7 @@ async function loadCompanionMemories(env: Env): Promise<CompanionMemoryItem[]> {
 	}
 }
 
-function mayContainLongTermMemory(message: string): boolean {async function isGameSessionRunning(env: Env): Promise<boolean> {
+async function isGameSessionRunning(env: Env): Promise<boolean> {
 	try {
 		const mailboxId = env.COMPANION_BRIDGE.idFromName("kuroha-main");
 		const mailbox = env.COMPANION_BRIDGE.get(mailboxId);
@@ -1466,8 +1476,8 @@ function mayContainLongTermMemory(message: string): boolean {async function isGa
 	}
 }
 
-
-	return /\b(?:remember|forget|from now on|next time|my|our|we|i|i(?:'m| am| like| love| prefer| dislike| hate| enjoy| always| usually| never)|favorite|favourite|important to me)\b/i.test(message)
+function mayContainLongTermMemory(message: string): boolean {
+	return /\b(?:remember|forget|from now on|next time|my|our|we|i|favorite|favourite|important to me)\b/i.test(message)
 		|| /\b(?:that was|last time|together|working on|planning to|currently building|long[- ]term)\b/i.test(message);
 }
 
@@ -1517,7 +1527,12 @@ async function updateCompanionMemories(
 			forgetKeys?: unknown;
 		};
 		const memories = Array.isArray(decision.memories) ? decision.memories.slice(0, 3) : [];
-		const explicitlyAskedToForget = /\b(?:forget|remove|erase|delete)\b/i.test(userMessage);
+		const explicitlyAskedToForget =
+			/\b(?:please\s+)?forget\s+(?:that|this|it|what i said|my|our|everything|the fact)\b/i.test(userMessage)
+			|| /\b(?:i want you to|please)\s+(?:forget|remove|erase|delete)\b/i.test(userMessage)
+			|| /\b(?:don't|do not|never)\s+remember\b/i.test(userMessage)
+			|| /\b(?:remove|delete|erase)\s+.{1,100}\s+from\s+(?:your\s+)?memory\b/i.test(userMessage)
+			|| /\bclear\s+(?:your\s+)?memory\b/i.test(userMessage);
 		const forgetKeys = explicitlyAskedToForget && Array.isArray(decision.forgetKeys)
 			? decision.forgetKeys
 			: [];
