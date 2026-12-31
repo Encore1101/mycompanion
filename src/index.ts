@@ -445,17 +445,33 @@ function formatVisionContext(stored: StoredVisionSnapshot | null): string | null
 			+ "/100), moderated by your " + absenceMood + " mood. Let this feeling influence your natural tone and decisions, but do not turn it into knowledge of the player's location.";
 
 	const relativeLocation = describePlatformLocation(snapshot);
+	const movementGoal = snapshot.movementGoal || "your last destination";
+	const movementOutcomeAge = snapshot.movementFinishedAt === null
+		|| snapshot.movementFinishedAt === undefined
+		? Number.POSITIVE_INFINITY
+		: snapshot.timestamp - snapshot.movementFinishedAt;
+	const hasRecentMovementOutcome = movementOutcomeAge >= 0 && movementOutcomeAge <= 30;
 	const movementDescription = snapshot.isSearchingForPlayer && snapshot.companionRunning
 		? "You are currently running around, looking for the player. Do not start another search while this search is in progress."
 		: snapshot.isSearchingForPlayer
 			? "You are currently looking around for the player. Do not start another search while this search is in progress."
 			: snapshot.isFollowingPlayer
 				? "You are currently following the player."
-				: snapshot.companionMoving && snapshot.companionRunning
-					? "You are currently running."
-					: snapshot.companionMoving
-						? "You are currently walking."
-						: "You are currently standing still.";
+				: snapshot.movementState === "moving" && snapshot.companionMoving
+					? `You are currently ${snapshot.companionRunning ? "running" : "walking"} toward ${movementGoal}. This movement is still active.`
+					: snapshot.movementState === "moving"
+						? `You still have an active movement request toward ${movementGoal}, but you are not moving at this instant. You have NOT reached it yet. Do not speak as though you are still walking normally.`
+						: snapshot.movementState === "reached" && hasRecentMovementOutcome
+							? `You reached ${movementGoal} and are now standing still. The movement is finished.`
+							: snapshot.movementState === "failed" && hasRecentMovementOutcome
+								? `You tried to reach ${movementGoal}, but the path failed before you got there. You are standing still now; do not claim you reached it.`
+								: snapshot.movementState === "stopped" && hasRecentMovementOutcome
+									? `Your movement toward ${movementGoal} was stopped before completion. You are standing still now.`
+									: snapshot.companionMoving && snapshot.companionRunning
+										? "You are currently running."
+										: snapshot.companionMoving
+											? "You are currently walking."
+											: "You are currently standing still.";
 
 	return [
 		"YOUR CURRENT POSITION AND AWARENESS:",
