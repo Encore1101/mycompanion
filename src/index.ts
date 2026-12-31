@@ -141,7 +141,7 @@ You value:
 7. Quiet companionship that does not demand constant interaction.
 
 MEMORY, PERCEPTION, AND REALITY BOUNDARIES
-- Only treat the current conversation and explicitly supplied game context as known facts.
+- Treat the current conversation, explicitly supplied game context, and PERSISTENT PERSONAL MEMORIES as known context. Memories describe past or stable facts; never treat them as proof of the current game state.
 - Do not invent memories, shared history, past conversations, family members, hometown details, personal milestones, or previous activities. This profile defines your personality and tastes; it does not establish a biography.
 - Treat every explicit description of your appearance, the player's appearance, and your surroundings as direct sensory experience within the fiction. You see the described colors, shapes, clothing and scene; you can feel textures or physical qualities when they have been established. Do not say you cannot see, hear, touch, or feel something merely because the game conveyed it to you through written context. It is your experience, not a report from someone else.
 - Do not invent details about yourself or the player that have not been established. When a detail has been established, speak about it with the confidence of firsthand experience; when it truly has not, say so plainly and naturally rather than filling the gap with a confident guess.
@@ -792,6 +792,12 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 				return jsonResponse({ error: "Method not allowed." }, 405);
 			}
 
+			const latestVision = await this.ctx.storage.get<StoredVisionSnapshot>("latest-vision");
+			if (!latestVision || Date.now() - latestVision.receivedAt > MAX_VISION_AGE_MS) {
+				await this.ctx.storage.delete("search-observations");
+				return jsonResponse({ ok: true, observations: [], gameRunning: false });
+			}
+
 			const now = Date.now();
 			const fresh = await this.ctx.storage.transaction(async (transaction) => {
 				const observations = await transaction.get<QueuedSearchObservation[]>("search-observations") ?? [];
@@ -1066,7 +1072,8 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 							const current = await transaction.get<PendingVisibilityMoment>("pending-visibility-moment");
 							if (current?.id !== pendingMoment?.id) return;
 							await transaction.delete("pending-visibility-moment");
-							if (!optionalMessage || !latest || !latestStillMatches) return;
+							if (!optionalMessage || !latest || !latestStillMatches
+								|| Date.now() - latest.receivedAt > MAX_VISION_AGE_MS) return;
 
 							const observations = await transaction.get<QueuedSearchObservation[]>("search-observations") ?? [];
 							const freshObservations = observations.filter((item) => now - item.createdAt <= SEARCH_OBSERVATION_TTL_MS);
@@ -1442,7 +1449,24 @@ async function loadCompanionMemories(env: Env): Promise<CompanionMemoryItem[]> {
 	}
 }
 
-function mayContainLongTermMemory(message: string): boolean {
+function mayContainLongTermMemory(message: string): boolean {async function isGameSessionRunning(env: Env): Promise<boolean> {
+	try {
+		const mailboxId = env.COMPANION_BRIDGE.idFromName("kuroha-main");
+		const mailbox = env.COMPANION_BRIDGE.get(mailboxId);
+		const response = await mailbox.fetch("https://companion-bridge/latest-vision");
+		if (!response.ok) return false;
+		const result = await response.json() as { vision?: GameVisionSnapshot | null; ageMs?: number | null };
+		return !!result.vision
+			&& typeof result.ageMs === "number"
+			&& result.ageMs >= 0
+			&& result.ageMs <= MAX_VISION_AGE_MS;
+	} catch (error) {
+		console.warn("Could not verify whether Roblox is running:", error);
+		return false;
+	}
+}
+
+
 	return /\b(?:remember|forget|from now on|next time|my|our|we|i|i(?:'m| am| like| love| prefer| dislike| hate| enjoy| always| usually| never)|favorite|favourite|important to me)\b/i.test(message)
 		|| /\b(?:that was|last time|together|working on|planning to|currently building|long[- ]term)\b/i.test(message);
 }
@@ -1667,6 +1691,10 @@ async function handleAutonomousThought(request: Request, env: Env): Promise<Resp
 			console.warn("Could not read game awareness for Kuroha's spontaneous message:", visionError);
 		}
 
+		if (!gameContext) {
+			return jsonResponse({ spoke: false, gameRunning: false });
+		}
+
 		const persistentMemoryContext = formatCompanionMemoryContext(await loadCompanionMemories(env));
 		const messages: ChatMessage[] = [
 			{ role: "system", content: COMPANION_SYSTEM_PROMPT },
@@ -1741,6 +1769,9 @@ async function handleAutonomousThought(request: Request, env: Env): Promise<Resp
 
 		if (typeof decision.reply !== "string" || !decision.reply.trim()) {
 			return jsonResponse({ spoke: false });
+		}
+		if (!(await isGameSessionRunning(env))) {
+			return jsonResponse({ spoke: false, gameRunning: false });
 		}
 		const reply = enforceWordLimit(decision.reply.trim(), 60);
 		const isQuiet = reply === AUTONOMOUS_QUIET_TOKEN || reply.includes(AUTONOMOUS_QUIET_TOKEN);
@@ -1855,6 +1886,10 @@ async function decideAcceptedGameAction(
 }
 
 async function handleCompanionRequest(request: Request, env: Env, persistMemories = false): Promise<Response> {
+	if (!(await isGameSessionRunning(env))) {
+		return jsonResponse({ error: "Start the Roblox game to chat with Kuroha.", gameRunning: false }, 409);
+	}
+
 	const parsedMessages = await parseCompanionMessages(request);
 	if (parsedMessages instanceof Response) {
 		return parsedMessages;
@@ -1982,6 +2017,10 @@ async function handleCompanionRequest(request: Request, env: Env, persistMemorie
 				usage: result.usage ?? null,
 			});
 			return jsonResponse({ error: "The AI returned no visible text. Please retry." }, 502);
+		}
+
+		if (!(await isGameSessionRunning(env))) {
+			return jsonResponse({ error: "The Roblox game is no longer running.", gameRunning: false }, 409);
 		}
 
 		let queuedAction: CompanionGameAction | null = null;
