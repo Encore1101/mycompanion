@@ -290,6 +290,15 @@ type BridgeTestSignal = {
  */
 export class CompanionBridgeMailbox extends DurableObject<Env> {
 	async fetch(request: Request): Promise<Response> {
+		// One-time removal of image data stored by the retired visual prototype.
+		const legacyCleanupKey = "legacy-visual-image-cleanup-v1";
+		const legacyCleanupDone = await this.ctx.storage.get<boolean>(legacyCleanupKey);
+		if (!legacyCleanupDone) {
+			await this.ctx.storage.delete("latest-visual-observation");
+			await this.ctx.storage.deleteAlarm();
+			await this.ctx.storage.put(legacyCleanupKey, true);
+		}
+
 		const url = new URL(request.url);
 
 		if (url.pathname === "/enqueue-test") {
