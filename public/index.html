@@ -108,6 +108,19 @@
       font-size: 11px;
     }
 
+    .conversation-meta {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 2px;
+      text-align: right;
+    }
+
+    .conversation-meta .game-awareness {
+      color: var(--accent);
+      font-size: 11px;
+    }
+
     .chat-history {
       display: flex;
       flex-direction: column;
@@ -386,7 +399,10 @@
     <section class="panel" id="companion-panel" hidden aria-label="Conversation with Kuroha">
       <div class="conversation-heading">
         <strong>Conversation</strong>
-        <span>Only visible in this session</span>
+        <div class="conversation-meta">
+          <span class="game-awareness" id="game-awareness-status" role="status" aria-live="polite">Checking game connection...</span>
+          <span>Only visible in this session</span>
+        </div>
       </div>
       <div class="chat-history" id="chat-history" role="log" aria-live="polite" aria-relevant="additions">
         <div class="empty-state" id="empty-state">A quiet moment. Send Kuroha a message whenever you'd like.</div>
