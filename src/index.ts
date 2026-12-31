@@ -692,7 +692,7 @@ async function handleAutonomousThought(request: Request, env: Env): Promise<Resp
 		if (gameContext) {
 			messages.push({
 				role: "system",
-				content: `LATEST GAME PERCEPTION — AUTHORITATIVE FOR THIS MOMENT. Use these facts only when they genuinely give you something natural to say. Do not recite them.\\n${gameContext}`,
+				content: `LATEST GAME PERCEPTION — AUTHORITATIVE FOR THIS MOMENT. Use these facts only when they genuinely give you something natural to say. Do not recite them.\n${gameContext}`,
 			});
 		}
 		messages.push({
