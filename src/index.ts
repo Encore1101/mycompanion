@@ -433,8 +433,32 @@ function formatVisionContext(stored: StoredVisionSnapshot | null): string | null
 	const anxietyPercent = isVisible ? 0 : absenceAnxiety.anxietyPercent;
 	const anxietyLevel = isVisible ? "calm" : absenceAnxiety.anxietyLevel;
 
-	const playerDescription = isVisible
-		? "The player is clearly visible to you right now. You can see them, and any worry about losing sight of them settles."
+	const nearestVisiblePlayer = isVisible
+		? [...snapshot.players].sort((a, b) => a.distance - b.distance)[0]
+		: null;
+	let visiblePlayerDirection = "off to your side";
+	if (nearestVisiblePlayer) {
+		const offsetX = nearestVisiblePlayer.position.x - snapshot.companionPosition.x;
+		const offsetZ = nearestVisiblePlayer.position.z - snapshot.companionPosition.z;
+		const offsetMagnitude = Math.hypot(offsetX, offsetZ);
+		const facingMagnitude = Math.hypot(snapshot.facingDirection.x, snapshot.facingDirection.z);
+		if (offsetMagnitude > 0.01 && facingMagnitude > 0.01) {
+			const forwardX = snapshot.facingDirection.x / facingMagnitude;
+			const forwardZ = snapshot.facingDirection.z / facingMagnitude;
+			const rightX = -forwardZ;
+			const rightZ = forwardX;
+			const forwardAmount = (offsetX * forwardX + offsetZ * forwardZ) / offsetMagnitude;
+			const rightAmount = (offsetX * rightX + offsetZ * rightZ) / offsetMagnitude;
+			const directions: string[] = [];
+			if (forwardAmount > 0.45) directions.push("ahead of you");
+			else if (forwardAmount < -0.45) directions.push("behind you");
+			if (rightAmount > 0.35) directions.push("to your right");
+			else if (rightAmount < -0.35) directions.push("to your left");
+			if (directions.length > 0) visiblePlayerDirection = directions.join(" and ");
+		}
+	}
+	const playerDescription = nearestVisiblePlayer
+		? `The player is clearly visible about ${Math.round(nearestVisiblePlayer.distance)} studs away, ${visiblePlayerDirection}. You can see their current position; any worry about losing sight of them settles.`
 		: "You cannot currently see the player. This gives you no knowledge of their current location, distance, direction, or whether they are nearby. Being unseen does not mean they are absent or far away. Do not infer a position from older messages or previous sightings.";
 
 	const absenceMoodDescription = isVisible
