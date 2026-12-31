@@ -11,13 +11,20 @@ import { Env, ChatMessage, CompanionMessage } from "./types";
 const MODEL_ID = "@cf/zai-org/glm-4.7-flash";
 const AUTONOMOUS_QUIET_TOKEN = "__QUIET__";
 const AUTONOMOUS_SPEECH_COOLDOWN_MS = 35_000;
-const AUTONOMOUS_SPEECH_PROMPT = `A quiet moment has arrived in the conversation. You may have something you'd genuinely like to say to the player, without waiting for them to ask.
+const AUTONOMOUS_SPEECH_PROMPT = `A quiet moment has arrived in the conversation. You may have something you'd genuinely like to say or do, without waiting for the player to ask.
 
-Only write a short thought or remark you choose to share aloud. It might be a small observation grounded in the latest game awareness, something you are curious about, a personal preference, a gentle joke, a passing thought, or a natural way to start a conversation. Speak as Kuroha, in your established voice. Keep it personal and unforced, usually one or two sentences. Use plain text, without markdown, labels, or quotation marks around your message. Do not narrate your coordinates or volunteer your exact position. Do not pretend to be doing an action the game has not confirmed. Do not repeat your last message or manufacture a reason to speak.
+Return ONLY one JSON object with this shape:
+{"reply":"your short message, or __QUIET__","action":null}
+or, when you independently choose to take a small walk:
+{"reply":"I think I'll wander a little toward the far side.","action":{"type":"walk_toward","direction":"far"}}
+
+Only share a short thought or remark you genuinely choose to say aloud. It might be a small observation grounded in the latest game awareness, something you are curious about, a personal preference, a gentle joke, a passing thought, or a natural way to start a conversation. Speak as Kuroha, in your established voice. Keep it personal and unforced, usually one or two sentences. Use plain text, without markdown, labels, or quotation marks around your message. Do not narrate your coordinates or volunteer your exact position. Do not pretend to be doing an action the game has not confirmed. Do not repeat your last message or manufacture a reason to speak.
+
+You also have control over your own movement. Sometimes, when it genuinely feels right, you may decide to take a short stroll. This is your choice, not a requirement. Use the latest game awareness to pick a sensible direction based on where you are. You can choose left, right, near, far, any diagonal combination, or toward the middle. The game will take a small step in the direction you choose. Never choose a direction just to keep moving, and don't take a walk every time you are asked whether you have something to say. If you choose a walk, mention it naturally in your reply and set the matching walk_toward action. Do not choose any other physical action during a spontaneous turn.
 
 You are not being asked to reveal private step-by-step reasoning, analysis, or hidden deliberation. Never output those. Only share something you would actually choose to express to the player.
 
-You are allowed to remain quiet. If nothing feels worth saying right now, respond with exactly ${AUTONOMOUS_QUIET_TOKEN} and nothing else.`;
+If nothing feels worth saying and you do not want to take a walk, use exactly {"reply":"${AUTONOMOUS_QUIET_TOKEN}","action":null}.`;
 const CHAT_SYSTEM_PROMPT =
 	"You are a helpful, friendly assistant. Provide concise and accurate responses.";
 
@@ -362,6 +369,7 @@ Allowed action names:
 - turn_away: Kuroha agrees to turn her body away from the player.
 - face_player: Kuroha agrees to turn and face the player.
 - stop_moving: Kuroha agrees to stop walking or stay where she is.
+- walk_toward with direction left, right, near, far, near_left, near_right, far_left, far_right, or toward_center: Kuroha agrees to take a short walk in that direction.
 
 Choose at most one action. Never invent coordinates or other action types. If no action is clearly accepted, return {"action":null}.`;
 const MAX_BODY_CHARS = 12_000;
@@ -385,6 +393,17 @@ type BridgeTestSignal = {
 	createdAt: number;
 };
 
+type CompanionWalkDirection =
+	| "left"
+	| "right"
+	| "near"
+	| "far"
+	| "near_left"
+	| "near_right"
+	| "far_left"
+	| "far_right"
+	| "toward_center";
+
 type CompanionGameAction =
 	| { type: "move_to_center" }
 	| { type: "come_closer" }
@@ -392,7 +411,8 @@ type CompanionGameAction =
 	| { type: "stop_following" }
 	| { type: "turn_away" }
 	| { type: "face_player" }
-	| { type: "stop_moving" };
+	| { type: "stop_moving" }
+	| { type: "walk_toward"; direction: CompanionWalkDirection };
 
 type QueuedCompanionAction = {
 	id: string;
@@ -576,7 +596,21 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 
 function parseCompanionGameAction(value: unknown): CompanionGameAction | null {
 	if (!value || typeof value !== "object" || !("type" in value)) return null;
-	const type = (value as { type?: unknown }).type;
+	const candidate = value as { type?: unknown; direction?: unknown };
+	const type = candidate.type;
+
+	if (type === "walk_toward") {
+		const directions: CompanionWalkDirection[] = [
+			"left", "right", "near", "far",
+			"near_left", "near_right", "far_left", "far_right", "toward_center",
+		];
+		if (typeof candidate.direction !== "string"
+			|| !directions.includes(candidate.direction as CompanionWalkDirection)) {
+			return null;
+		}
+		return { type, direction: candidate.direction as CompanionWalkDirection };
+	}
+
 	switch (type) {
 		case "move_to_center":
 		case "come_closer":
