@@ -743,6 +743,23 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 					}
 				}
 			});
+
+			// Start a server-side anxiety timer so searching does not depend on
+			// the chat webpage remaining in the foreground.
+			const scheduledAlarm = await this.ctx.storage.getAlarm();
+			if (snapshot.players.length > 0) {
+				if (scheduledAlarm !== null) {
+					await this.ctx.storage.deleteAlarm();
+				}
+			} else if (scheduledAlarm === null) {
+				const stored = await this.ctx.storage.get<StoredVisionSnapshot>("latest-vision");
+				if (stored?.unseenSince !== null && stored?.unseenSince !== undefined) {
+					await this.ctx.storage.setAlarm(
+						Math.max(Date.now() + 1_000, stored.unseenSince + 63_000),
+					);
+				}
+			}
+
 			return jsonResponse({ ok: true, saved: true });
 		}
 
@@ -761,6 +778,165 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 		}
 
 		return jsonResponse({ error: "Not found." }, 404);
+	}
+
+	async alarm(): Promise<void> {
+		const now = Date.now();
+		try {
+			const stored = await this.ctx.storage.get<StoredVisionSnapshot>("latest-vision");
+			if (!stored || stored.snapshot.players.length > 0 || stored.unseenSince === null) {
+				return;
+			}
+
+			const unseenSeconds = Math.max(0, Math.floor((now - stored.unseenSince) / 1000));
+			if (unseenSeconds < 63) {
+				await this.ctx.storage.setAlarm(stored.unseenSince + 63_000);
+				return;
+			}
+
+			if (now - stored.receivedAt > MAX_VISION_AGE_MS) {
+				await this.ctx.storage.setAlarm(now + 10_000);
+				return;
+			}
+
+			if (stored.snapshot.isSearchingForPlayer || stored.snapshot.companionMoving) {
+				await this.ctx.storage.setAlarm(now + 15_000);
+				return;
+			}
+
+			// Share the same initiative cooldown as the webpage and avoid
+			// stacking another action while Roblox still has one queued.
+			const claimed = await this.ctx.storage.transaction(async (transaction) => {
+				const lastClaimAt = await transaction.get<number>("last-initiative-claim-at");
+				if (typeof lastClaimAt === "number"
+					&& now - lastClaimAt < AUTONOMOUS_SPEECH_COOLDOWN_MS) {
+					return false;
+				}
+
+				const pendingActions = await transaction.get<QueuedCompanionAction[]>("pending-actions") ?? [];
+				if (pendingActions.some((item) => item.expiresAt > now)) {
+					return false;
+				}
+
+				await transaction.put("last-initiative-claim-at", now);
+				return true;
+			});
+			if (!claimed) {
+				await this.ctx.storage.setAlarm(now + 15_000);
+				return;
+			}
+
+			const gameContext = formatVisionContext(stored);
+			if (!gameContext) {
+				await this.ctx.storage.setAlarm(now + 15_000);
+				return;
+			}
+
+			const result = await this.env.AI.run<typeof MODEL_ID>(MODEL_ID, {
+				messages: [
+					{ role: "system", content: COMPANION_SYSTEM_PROMPT },
+					{
+						role: "system",
+						content: `LATEST GAME PERCEPTION — AUTHORITATIVE FOR THIS MOMENT.\n${gameContext}`,
+					},
+					{ role: "system", content: AUTONOMOUS_SPEECH_PROMPT },
+					{
+						role: "system",
+						content: "You have been out of sight of the player long enough to become very worried. You are not being ordered by a script, but your own rising concern should make you seriously want to look for them. If you decide to search, the only allowed action is search_for_player with pace run. Do not claim to know where the player is.",
+					},
+					{
+						role: "user",
+						content: "You have not seen the player for a while. Do you want to go and look for them now? Reply in the exact JSON format.",
+					},
+				],
+				max_completion_tokens: 180,
+				temperature: 0.8,
+				chat_template_kwargs: { enable_thinking: false },
+				reasoning_effort: null,
+			}) as unknown as {
+				response?: unknown;
+				choices?: Array<{ message?: { content?: unknown } }>;
+			};
+
+			const modelText =
+				typeof result.response === "string" && result.response.trim()
+					? result.response.trim()
+					: typeof result.choices?.[0]?.message?.content === "string"
+						? result.choices[0].message.content.trim()
+						: "";
+			const firstBrace = modelText.indexOf("{");
+			const lastBrace = modelText.lastIndexOf("}");
+			if (firstBrace < 0 || lastBrace <= firstBrace) {
+				await this.ctx.storage.setAlarm(now + 20_000);
+				return;
+			}
+
+			let decision: { reply?: unknown; action?: unknown };
+			try {
+				decision = JSON.parse(modelText.slice(firstBrace, lastBrace + 1)) as {
+					reply?: unknown;
+					action?: unknown;
+				};
+			} catch {
+				await this.ctx.storage.setAlarm(now + 20_000);
+				return;
+			}
+
+			const reply = typeof decision.reply === "string" ? decision.reply.trim() : "";
+			const action = parseCompanionGameAction(decision.action);
+			if (!reply || reply === AUTONOMOUS_QUIET_TOKEN
+				|| action?.type !== "search_for_player"
+				|| action.pace !== "run") {
+				await this.ctx.storage.setAlarm(now + 20_000);
+				return;
+			}
+
+			// Recheck perception after generation; the player may have come
+			// back into view while the model was responding.
+			const latest = await this.ctx.storage.get<StoredVisionSnapshot>("latest-vision");
+			if (!latest || latest.snapshot.players.length > 0) {
+				if (latest?.snapshot.players.length) {
+					await this.ctx.storage.deleteAlarm();
+				}
+				return;
+			}
+			if (latest.snapshot.isSearchingForPlayer || latest.snapshot.companionMoving) {
+				await this.ctx.storage.setAlarm(now + 15_000);
+				return;
+			}
+
+			const queued = await this.ctx.storage.transaction(async (transaction) => {
+				const pending = await transaction.get<QueuedCompanionAction[]>("pending-actions") ?? [];
+				const fresh = pending.filter((item) => item.expiresAt > now);
+				if (fresh.length >= MAX_PENDING_ACTIONS) {
+					return false;
+				}
+				fresh.push({
+					id: crypto.randomUUID(),
+					createdAt: now,
+					expiresAt: now + ACTION_QUEUE_TTL_MS,
+					action,
+				});
+				await transaction.put("pending-actions", fresh);
+
+				const observations = await transaction.get<QueuedSearchObservation[]>("search-observations") ?? [];
+				const freshObservations = observations.filter((item) => now - item.createdAt <= SEARCH_OBSERVATION_TTL_MS);
+				if (freshObservations.length < MAX_PENDING_SEARCH_OBSERVATIONS) {
+					freshObservations.push({
+						id: crypto.randomUUID(),
+						createdAt: now,
+						message: reply,
+					});
+					await transaction.put("search-observations", freshObservations);
+				}
+				return true;
+			});
+
+			await this.ctx.storage.setAlarm(now + (queued ? 25_000 : 20_000));
+		} catch (error) {
+			console.warn("Kuroha's anxiety-driven search check failed:", error);
+			await this.ctx.storage.setAlarm(Date.now() + 30_000);
+		}
 	}
 }
 
