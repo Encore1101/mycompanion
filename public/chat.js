@@ -29,6 +29,8 @@ let isProcessing = false;
 let isBridgeTestProcessing = false;
 let isGameAwarenessRefreshing = false;
 let gameAwarenessTimer = null;
+let searchObservationTimer = null;
+let isSearchObservationsRefreshing = false;
 let autonomousSpeechTimer = null;
 let isAutonomousSpeechProcessing = false;
 
@@ -50,6 +52,68 @@ function stopGameAwarenessPolling() {
     window.clearInterval(gameAwarenessTimer);
     gameAwarenessTimer = null;
   }
+}
+
+function stopSearchObservationPolling() {
+  if (searchObservationTimer !== null) {
+    window.clearInterval(searchObservationTimer);
+    searchObservationTimer = null;
+  }
+}
+
+async function refreshSearchObservations() {
+  if (!accessPassphrase || companionPanel.hidden || isSearchObservationsRefreshing) {
+    return;
+  }
+
+  isSearchObservationsRefreshing = true;
+  try {
+    const response = await fetch("/api/companion/search-observations", {
+      method: "GET",
+      headers: { Authorization: `Bearer ${accessPassphrase}` },
+      cache: "no-store",
+    });
+    const result = await response.json().catch(() => ({}));
+
+    if (response.status === 401) {
+      stopGameAwarenessPolling();
+      stopSearchObservationPolling();
+      stopAutonomousSpeech();
+      accessPassphrase = "";
+      conversationContext = [];
+      companionPanel.hidden = true;
+      unlockPanel.hidden = false;
+      setStatus(unlockStatus, "Your session expired. Please unlock again.", true);
+      return;
+    }
+
+    if (!response.ok || !Array.isArray(result.observations)) {
+      return;
+    }
+
+    for (const observation of result.observations) {
+      if (typeof observation?.message !== "string" || !observation.message.trim()) {
+        continue;
+      }
+
+      const message = observation.message.trim();
+      conversationContext = [
+        ...conversationContext,
+        { role: "assistant", content: message },
+      ].slice(-8);
+      appendMessage("assistant", message);
+    }
+  } catch (error) {
+    console.warn("Could not retrieve Kuroha's search observations:", error);
+  } finally {
+    isSearchObservationsRefreshing = false;
+  }
+}
+
+function startSearchObservationPolling() {
+  stopSearchObservationPolling();
+  refreshSearchObservations();
+  searchObservationTimer = window.setInterval(refreshSearchObservations, 900);
 }
 
 function stopAutonomousSpeech() {
@@ -101,6 +165,7 @@ async function requestAutonomousSpeech() {
 
     if (response.status === 401) {
       stopGameAwarenessPolling();
+      stopSearchObservationPolling();
       stopAutonomousSpeech();
       accessPassphrase = "";
       conversationContext = [];
@@ -158,14 +223,12 @@ function describeGameAwareness(state) {
   const location = state.location ? ` · ${state.location}` : "";
   let playerState = "game connected";
 
-  if (state.playerState === "visible") {
+  if (state.searching) {
+    playerState = "she's looking around";
+  } else if (state.playerState === "visible") {
     playerState = "she can see you";
-  } else if (state.playerState === "blocked") {
-    playerState = "something is between you";
-  } else if (state.playerState === "outside-view") {
-    playerState = "you're nearby, just outside her view";
-  } else if (state.playerState === "not-nearby") {
-    playerState = "no player nearby";
+  } else if (state.playerState === "not-visible") {
+    playerState = "she can't see you right now";
   }
 
   return `Live · ${playerState}${location}`;
@@ -188,6 +251,7 @@ async function refreshGameAwareness() {
 
     if (response.status === 401) {
       stopGameAwarenessPolling();
+      stopSearchObservationPolling();
       stopAutonomousSpeech();
       accessPassphrase = "";
       conversationContext = [];
@@ -287,6 +351,7 @@ async function unlock(event) {
     unlockPanel.hidden = true;
     companionPanel.hidden = false;
     startGameAwarenessPolling();
+    startSearchObservationPolling();
     startAutonomousSpeech();
     focusComposerOnDesktop();
   } catch (error) {
@@ -370,6 +435,7 @@ async function sendMessage(event) {
 
     if (response.status === 401) {
       stopGameAwarenessPolling();
+      stopSearchObservationPolling();
       stopAutonomousSpeech();
       accessPassphrase = "";
       conversationContext = [];
@@ -431,6 +497,7 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") {
     refreshGameAwareness();
     if (accessPassphrase && !companionPanel.hidden) {
+      refreshSearchObservations();
       scheduleAutonomousSpeech(12000);
     }
   } else {
