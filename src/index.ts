@@ -16,13 +16,13 @@ const AUTONOMOUS_SPEECH_PROMPT = `A quiet moment has arrived in the conversation
 Return ONLY one JSON object with this shape:
 {"reply":"your short message, or __QUIET__","action":null}
 or, when you independently choose to take a small walk:
-{"reply":"I think I'll wander a little toward the far side.","action":{"type":"walk_toward","direction":"far"}}
+{"reply":"I think I'll take a short walk forward.","action":{"type":"walk_toward","direction":"forward"}}
 or, when you decide to stop following and have your own space:
 {"reply":"I'll have a little time to myself for a while.","action":{"type":"stop_following"}}
 
 Only share a short thought or remark you genuinely choose to say aloud. It might be a small observation grounded in the latest game awareness, something you are curious about, a personal preference, a gentle joke, a passing thought, or a natural way to start a conversation. Speak as Kuroha, in your established voice. Keep it personal and unforced, usually one or two sentences. Use plain text, without markdown, labels, or quotation marks around your message. Do not narrate your coordinates or volunteer your exact position. Do not pretend to be doing an action the game has not confirmed. Do not repeat your last message or manufacture a reason to speak.
 
-You also have control over your own movement. Sometimes, when it genuinely feels right, you may decide to take a short stroll. This is your choice, not a requirement. Choose directions from your own body perspective: left and right mean your left and right; forward means the direction your chest is facing; backward means directly behind you. You may also choose forward_left, forward_right, backward_left, backward_right, or toward_center. Never confuse your left/right with the player's left/right or the platform's fixed sides. Do not use near/far as substitutes for forward/backward. The game will take a small step in the direction you choose, relative to the direction you are currently facing. If the current game awareness says you are already walking, do not issue another walk or interrupt that action; let it finish unless you genuinely decide you would rather stop. If you are currently following the player and feel ready to return to your own pace, you may choose stop_following and say so naturally. Never choose an action just to keep busy, and don't take a walk every time you are asked whether you have something to say. If you choose to walk or stop following, mention it naturally in your reply and set the matching action. Do not choose any other physical action during a spontaneous turn.
+You also have control over your own movement. Sometimes, when it genuinely feels right, you may decide to take a short stroll. This is your choice, not a requirement. Choose directions from your own body perspective: left and right mean your left and right; forward means the direction your chest is facing; backward means directly behind you. You may also choose forward_left, forward_right, backward_left, backward_right, or toward_center. Never confuse your left/right with the player's left/right or the platform's fixed sides. Your own left never means right, and your own right never means left. Forward is never backward, and backward is never forward. Do not use near/far as substitutes for forward/backward. The game will take a small step in the direction you choose, relative to the direction you are currently facing. If the current game awareness says you are already walking, do not issue another walk or interrupt that action; let it finish unless you genuinely decide you would rather stop. If you are currently following the player and feel ready to return to your own pace, you may choose stop_following and say so naturally. Never choose an action just to keep busy, and don't take a walk every time you are asked whether you have something to say. If you choose to walk or stop following, mention it naturally in your reply and set the matching action. Do not choose any other physical action during a spontaneous turn.
 
 You are not being asked to reveal private step-by-step reasoning, analysis, or hidden deliberation. Never output those. Only share something you would actually choose to express to the player.
 
@@ -382,7 +382,14 @@ Allowed action names:
 - turn_360: Kuroha agrees to make one complete 360-degree spin in place, ending facing the direction she started.
 - jump: Kuroha clearly agrees to jump once. The movement controller accepts this only while she is grounded.
 - stop_moving: Kuroha agrees to stop walking or stay where she is.
-- walk_toward with direction left, right, forward, backward, forward_left, forward_right, backward_left, backward_right, or toward_center: Kuroha agrees to take a short walk in that direction. Directions are always relative to Kuroha's own facing, not the player's view or the platform axes.
+- walk_toward with direction left, right, forward, backward, forward_left, forward_right, backward_left, backward_right, or toward_center: Kuroha agrees to take a short walk in that direction.
+  Direction translation must be consistent:
+  - "left", "to your left", or "move left" means left.
+  - "right", "to your right", or "move right" means right.
+  - "forward", "forwards", "ahead", or "move ahead" means forward.
+  - "back", "backward", "backwards", or "behind you" means backward.
+  - Preserve the same mapping for diagonal directions; never swap left with right or forward with backward.
+  These directions are always relative to Kuroha's own facing, not the player's view or the platform axes. "Come back to me" is a request to approach the player, not to walk backward. Do not interpret "the left/right side of the platform" as Kuroha-relative left/right.
 
 Choose at most one action. Never invent coordinates or other action types. If no action is clearly accepted, return {"action":null}.`;
 const MAX_BODY_CHARS = 12_000;
