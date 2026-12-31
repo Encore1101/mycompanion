@@ -273,6 +273,22 @@ export default {
 			return env.ASSETS.fetch(request);
 		}
 
+		// Roblox checks this endpoint periodically. For now it is only a
+		// connection heartbeat; the command mailbox will be added in the next step.
+		if (url.pathname === "/api/bridge/poll") {
+			if (request.method !== "GET") {
+				return jsonResponse({ error: "Method not allowed." }, 405);
+			}
+			if (!isAuthorized(request, env.ROBLOX_API_KEY)) {
+				return jsonResponse({ error: "Unauthorized." }, 401);
+			}
+			return jsonResponse({
+				ok: true,
+				bridge: "ready",
+				command: null,
+			});
+		}
+
 		if (url.pathname === "/api/session") {
 			if (request.method !== "GET") {
 				return jsonResponse({ error: "Method not allowed." }, 405);
