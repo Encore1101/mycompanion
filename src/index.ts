@@ -940,6 +940,9 @@ async function handleAutonomousThought(request: Request, env: Env): Promise<Resp
 					queuedAction = proposedAction;
 				}
 			}
+			if (!queuedAction) {
+				return jsonResponse({ spoke: false });
+			}
 		}
 
 		return jsonResponse({
@@ -1133,10 +1136,11 @@ async function handleCompanionRequest(request: Request, env: Env): Promise<Respo
 		}
 
 		let queuedAction: CompanionGameAction | null = null;
+		let finalReply = reply.trim();
 		if (mayBePhysicalActionRequest(latestUserMessage.content)) {
 			const acceptedAction = await decideAcceptedGameAction(
 				latestUserMessage.content,
-				reply.trim(),
+				finalReply,
 				env,
 			);
 
@@ -1154,11 +1158,14 @@ async function handleCompanionRequest(request: Request, env: Env): Promise<Respo
 						queuedAction = acceptedAction;
 					}
 				}
+				if (!queuedAction) {
+					finalReply = "I'd like to, but I can't start moving just now. Give me a moment?";
+				}
 			}
 		}
 
 		return jsonResponse({
-			reply: reply.trim(),
+			reply: finalReply,
 			model: MODEL_ID,
 			actionQueued: queuedAction !== null,
 			action: queuedAction?.type ?? null,
