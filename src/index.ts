@@ -1,9 +1,9 @@
 /**
  * Companion AI Worker.
  *
- * The template chat endpoint and the Roblox companion endpoint both require
- * the ROBLOX_API_KEY bearer secret. The Roblox endpoint accepts only dialogue
- * messages; it cannot directly execute game actions.
+ * The private web interface uses KUROHA_CHAT_PASSWORD.
+ * Roblox server requests use ROBLOX_API_KEY.
+ * The companion endpoint generates dialogue only; it cannot execute game actions.
  */
 import { Env, ChatMessage, CompanionMessage } from "./types";
 
@@ -121,13 +121,13 @@ function jsonResponse(data: unknown, status = 200): Response {
 	});
 }
 
-function isAuthorized(request: Request, env: Env): boolean {
-	if (!env.ROBLOX_API_KEY) {
+function isAuthorized(request: Request, secret: string | undefined): boolean {
+	if (!secret) {
 		return false;
 	}
 
 	const provided = request.headers.get("authorization") ?? "";
-	const expected = `Bearer ${env.ROBLOX_API_KEY}`;
+	const expected = `Bearer ${secret}`;
 
 	// Compare all bytes when lengths match, avoiding an early character mismatch.
 	const encoder = new TextEncoder();
@@ -273,19 +273,38 @@ export default {
 			return env.ASSETS.fetch(request);
 		}
 
-		if (url.pathname === "/api/companion" || url.pathname === "/api/chat") {
-			if (!isAuthorized(request, env)) {
+		if (url.pathname === "/api/session") {
+			if (request.method !== "GET") {
+				return jsonResponse({ error: "Method not allowed." }, 405);
+			}
+			if (!isAuthorized(request, env.KUROHA_CHAT_PASSWORD)) {
 				return jsonResponse({ error: "Unauthorized." }, 401);
 			}
+			return jsonResponse({ authorized: true });
+		}
 
+		if (url.pathname === "/api/companion") {
+			// The browser uses its separate passphrase. The Roblox server may
+			// continue using its existing API secret during development.
+			const authorized =
+				isAuthorized(request, env.KUROHA_CHAT_PASSWORD)
+				|| isAuthorized(request, env.ROBLOX_API_KEY);
+			if (!authorized) {
+				return jsonResponse({ error: "Unauthorized." }, 401);
+			}
 			if (request.method !== "POST") {
 				return jsonResponse({ error: "Method not allowed." }, 405);
 			}
+			return handleCompanionRequest(request, env);
+		}
 
-			if (url.pathname === "/api/companion") {
-				return handleCompanionRequest(request, env);
+		if (url.pathname === "/api/chat") {
+			if (!isAuthorized(request, env.ROBLOX_API_KEY)) {
+				return jsonResponse({ error: "Unauthorized." }, 401);
 			}
-
+			if (request.method !== "POST") {
+				return jsonResponse({ error: "Method not allowed." }, 405);
+			}
 			return handleChatRequest(request, env);
 		}
 
