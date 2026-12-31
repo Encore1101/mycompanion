@@ -559,16 +559,21 @@ async function handleVisionFrameRequest(request: Request, env: Env): Promise<Res
 
 	const item = body as Record<string, unknown>;
 	const image = item.image;
-	const capturedAt = item.capturedAt;
+	const clientCapturedAt = item.capturedAt;
 	if (typeof image !== "string"
 		|| image.length > MAX_IMAGE_DATA_CHARS
 		|| !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(image)) {
 		return jsonResponse({ error: "Image must be a JPEG, PNG, or WebP data URL." }, 400);
 	}
-	if (typeof capturedAt !== "number" || !Number.isFinite(capturedAt)
-		|| Math.abs(Date.now() - capturedAt) > 60_000) {
-		return jsonResponse({ error: "Image capture time is invalid or too old." }, 400);
+	if (clientCapturedAt !== undefined
+		&& (typeof clientCapturedAt !== "number" || !Number.isFinite(clientCapturedAt))) {
+		return jsonResponse({ error: "Image capture timestamp is malformed." }, 400);
 	}
+
+	// Use Cloudflare's clock for the accepted capture time. Client clocks can
+	// drift or be manually adjusted, so they must not cause a valid frame to
+	// be rejected or distort the temporary image-retention window.
+	const capturedAt = Date.now();
 
 	try {
 		const result = await env.AI.run<typeof VISION_MODEL_ID>(VISION_MODEL_ID, {
