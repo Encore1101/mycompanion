@@ -61,8 +61,9 @@ function setGameRunning(running) {
 
   if (!isGameRunning) {
     stopAutonomousSpeech();
+    stopSearchObservationPolling();
   } else if (!wasRunning) {
-    refreshSearchObservations();
+    startSearchObservationPolling();
     scheduleAutonomousSpeech(18000);
   }
 }
@@ -405,7 +406,6 @@ async function unlock(event) {
     setGameRunning(false);
     gameAwarenessStatus.textContent = "Game: waiting for Roblox...";
     startGameAwarenessPolling();
-    startSearchObservationPolling();
     startAutonomousSpeech();
     focusComposerOnDesktop();
   } catch (error) {
