@@ -799,7 +799,7 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 			});
 
 			// Share one Durable Object alarm between optional delayed comments
-			// and the existing anxiety-driven search.
+			// and Kuroha's mood-based absence decisions.
 			const updatedVision = await this.ctx.storage.get<StoredVisionSnapshot>("latest-vision");
 			const pendingMoment = await this.ctx.storage.get<PendingVisibilityMoment>("pending-visibility-moment");
 			const alarmTimes: number[] = [];
@@ -813,7 +813,13 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 			}
 
 			if (alarmTimes.length > 0) {
-				await this.ctx.storage.setAlarm(Math.max(Date.now() + 1_000, Math.min(...alarmTimes)));
+				const nextAlarm = Math.max(Date.now() + 1_000, Math.min(...alarmTimes));
+				const currentAlarm = await this.ctx.storage.getAlarm();
+				// Do not keep pulling an already-due alarm forward on every
+				// two-second Roblox vision update.
+				if (currentAlarm === null || currentAlarm > nextAlarm) {
+					await this.ctx.storage.setAlarm(nextAlarm);
+				}
 			} else {
 				await this.ctx.storage.deleteAlarm();
 			}
