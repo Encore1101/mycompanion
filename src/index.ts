@@ -696,6 +696,10 @@ async function handleAutonomousThought(request: Request, env: Env): Promise<Resp
 			});
 		}
 		messages.push({
+			role: "system",
+			content: AUTONOMOUS_SPEECH_PROMPT,
+		});
+		messages.push({
 			role: "user",
 			content: "There is a quiet pause in the conversation. Is there something you would genuinely like to say to the player now? You may speak, or choose to stay quiet using the exact quiet token in your instructions.",
 		});
