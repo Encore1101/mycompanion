@@ -262,6 +262,94 @@
     #send-button:hover, .primary-button:hover { background: var(--accent-hover); }
     #send-button:disabled, .primary-button:disabled { opacity: .48; cursor: wait; }
 
+    .vision-tools {
+      margin: 12px 3px 4px;
+      padding: 12px;
+      border: 1px solid rgba(222,213,201,.9);
+      border-radius: 14px;
+      background: rgba(255,253,249,.7);
+    }
+
+    .vision-actions {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .vision-button {
+      min-height: 34px;
+      padding: 0 11px;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      background: #fffdf9;
+      color: var(--accent);
+      font-size: 11px;
+      cursor: pointer;
+    }
+
+    .vision-button.primary {
+      border-color: var(--accent);
+      background: var(--accent);
+      color: #fffdf9;
+    }
+
+    .vision-button:hover { border-color: var(--focus); }
+    .vision-button:disabled { opacity: .48; cursor: wait; }
+
+    #vision-status {
+      display: block;
+      min-height: 16px;
+      margin: 8px 2px 0;
+      color: var(--muted);
+      font-size: 11px;
+    }
+
+    #screen-preview {
+      display: block;
+      width: 100%;
+      max-height: 190px;
+      margin-top: 10px;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      background: #282522;
+      object-fit: contain;
+    }
+
+    #screen-preview[hidden] { display: none; }
+
+    .vision-image-card {
+      width: min(100%, 430px);
+      overflow: hidden;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: var(--paper);
+      box-shadow: 0 3px 12px rgba(65,53,43,.035);
+    }
+
+    .vision-image-card img {
+      display: block;
+      width: 100%;
+      max-height: 300px;
+      object-fit: contain;
+      background: #282522;
+    }
+
+    .vision-image-caption {
+      padding: 10px 12px 11px;
+      color: var(--ink);
+      font-size: 12px;
+      line-height: 1.6;
+      white-space: pre-wrap;
+    }
+
+    .vision-image-time {
+      display: block;
+      margin-top: 5px;
+      color: var(--muted);
+      font-size: 10px;
+    }
+
     .bridge-tools {
       display: flex;
       align-items: center;
@@ -395,6 +483,15 @@
         <span>Kuroha is thinking</span>
         <span class="typing-dots" aria-hidden="true"><i></i><i></i><i></i></span>
       </div>
+      <section class="vision-tools" aria-label="Kuroha visual perception">
+        <div class="vision-actions">
+          <button class="vision-button" id="share-screen-button" type="button">Share Roblox window</button>
+          <button class="vision-button primary" id="capture-frame-button" type="button" disabled>Take picture for Kuroha</button>
+          <button class="vision-button" id="stop-screen-share-button" type="button" hidden>Stop sharing</button>
+        </div>
+        <video id="screen-preview" autoplay muted playsinline hidden></video>
+        <span id="vision-status" role="status" aria-live="polite">Share the Roblox window, then take a picture for Kuroha.</span>
+      </section>
       <form class="composer" id="message-form">
         <textarea id="message-input" rows="1" maxlength="2000" placeholder="Write something to Kuroha..." aria-label="Message to Kuroha" required></textarea>
         <button id="send-button" type="submit">Send</button>
@@ -404,7 +501,7 @@
         <button id="bridge-test-button" type="button">Test game connection</button>
         <span id="bridge-test-status" role="status" aria-live="polite">Sends a harmless signal; it does not move Kuroha.</span>
       </div>
-      <p class="footnote">Messages stay visible here until you refresh or close this page. No transcript is saved.</p>
+      <p class="footnote">Messages and received pictures stay visible here until you refresh or close this page. Pictures are sent only when you press “Take picture for Kuroha”; they are analyzed by Cloudflare AI and are not saved as a photo archive.</p>
     </section>
   </main>
   <script src="chat.js"></script>
