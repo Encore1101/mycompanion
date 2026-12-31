@@ -21,15 +21,90 @@ const sendButton = document.getElementById("send-button");
 const thinkingStatus = document.getElementById("thinking-status");
 const bridgeTestButton = document.getElementById("bridge-test-button");
 const bridgeTestStatus = document.getElementById("bridge-test-status");
+const gameAwarenessStatus = document.getElementById("game-awareness-status");
 
 let accessPassphrase = "";
 let conversationContext = [];
 let isProcessing = false;
 let isBridgeTestProcessing = false;
+let isGameAwarenessRefreshing = false;
+let gameAwarenessTimer = null;
 
 function setStatus(element, message, isError = false) {
   element.textContent = message;
   element.classList.toggle("error", isError);
+}
+
+function stopGameAwarenessPolling() {
+  if (gameAwarenessTimer !== null) {
+    window.clearInterval(gameAwarenessTimer);
+    gameAwarenessTimer = null;
+  }
+}
+
+function describeGameAwareness(state) {
+  if (!state?.available) {
+    return "Game: waiting for a fresh Roblox update...";
+  }
+
+  const location = state.location ? ` · ${state.location}` : "";
+  let playerState = "game connected";
+
+  if (state.playerState === "visible") {
+    playerState = "she can see you";
+  } else if (state.playerState === "blocked") {
+    playerState = "something is between you";
+  } else if (state.playerState === "outside-view") {
+    playerState = "you're nearby, just outside her view";
+  } else if (state.playerState === "not-nearby") {
+    playerState = "no player nearby";
+  }
+
+  return `Live · ${playerState}${location}`;
+}
+
+async function refreshGameAwareness() {
+  if (!accessPassphrase || companionPanel.hidden || isGameAwarenessRefreshing) {
+    return;
+  }
+
+  isGameAwarenessRefreshing = true;
+
+  try {
+    const response = await fetch("/api/game-awareness", {
+      method: "GET",
+      headers: { Authorization: `Bearer ${accessPassphrase}` },
+      cache: "no-store",
+    });
+    const result = await response.json().catch(() => ({}));
+
+    if (response.status === 401) {
+      stopGameAwarenessPolling();
+      stopGameAwarenessPolling();
+      accessPassphrase = "";
+      conversationContext = [];
+      companionPanel.hidden = true;
+      unlockPanel.hidden = false;
+      setStatus(unlockStatus, "Your session expired. Please unlock again.", true);
+      return;
+    }
+
+    if (!response.ok) {
+      throw new Error("Game awareness refresh failed.");
+    }
+
+    gameAwarenessStatus.textContent = describeGameAwareness(result);
+  } catch {
+    gameAwarenessStatus.textContent = "Game: temporarily unavailable";
+  } finally {
+    isGameAwarenessRefreshing = false;
+  }
+}
+
+function startGameAwarenessPolling() {
+  stopGameAwarenessPolling();
+  refreshGameAwareness();
+  gameAwarenessTimer = window.setInterval(refreshGameAwareness, 5000);
 }
 
 
@@ -103,6 +178,7 @@ async function unlock(event) {
     accessInput.value = "";
     unlockPanel.hidden = true;
     companionPanel.hidden = false;
+    startGameAwarenessPolling();
     messageInput.focus();
   } catch (error) {
     setStatus(
@@ -238,6 +314,12 @@ async function sendMessage(event) {
 unlockForm.addEventListener("submit", unlock);
 messageForm.addEventListener("submit", sendMessage);
 bridgeTestButton.addEventListener("click", sendBridgeTest);
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") {
+    refreshGameAwareness();
+  }
+});
 
 messageInput.addEventListener("keydown", (event) => {
   if (event.key === "Enter" && !event.shiftKey) {
