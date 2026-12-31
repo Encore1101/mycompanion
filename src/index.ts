@@ -177,6 +177,7 @@ type VisionPlayerObservation = {
 };
 
 type GameVisionSnapshot = {
+	sessionId?: string;
 	timestamp: number;
 	companionPosition: VisionVector;
 	facingDirection: VisionVector;
@@ -230,6 +231,9 @@ function sanitizeVisionSnapshot(value: unknown): GameVisionSnapshot | null {
 	const raw = value as Record<string, unknown>;
 	const companionPosition = readVisionVector(raw.companionPosition);
 	const facingDirection = readVisionVector(raw.facingDirection);
+	const sessionId = typeof raw.sessionId === "string" && raw.sessionId.length > 0
+		? raw.sessionId.slice(0, 80)
+		: undefined;
 	if (!companionPosition || !facingDirection) return null;
 	if (typeof raw.timestamp !== "number" || !Number.isFinite(raw.timestamp)) return null;
 	const companionMoving = raw.companionMoving === true;
@@ -304,6 +308,7 @@ function sanitizeVisionSnapshot(value: unknown): GameVisionSnapshot | null {
 	}
 
 	return {
+		sessionId,
 		timestamp: raw.timestamp,
 		companionPosition,
 		facingDirection,
@@ -522,7 +527,7 @@ function formatVisionContext(stored: StoredVisionSnapshot | null): string | null
 const MAX_VISION_AGE_MS = 5_000;
 const ACTION_DECISION_PROMPT = `You translate Kuroha's already-expressed decision into one safe Roblox action. You are not a second personality and you must not override her choice.
 
-Interpret the player's meaning using both their message and the recent conversational context. Understand natural wording, indirect hints, playful challenges, idioms, and context-dependent references. "Find me", "try and find me", "come look for me", "where are you? come find out", and "let's play hide and seek" can invite a search. "Go to the edge", "walk over to the edge", "you should see what's at the edge", or "I wonder what's at the edge" can invite a walk to the nearest platform edge. "Come on over", "come closer", or "why are you all the way over there?" can invite an approach. Do not require exact command phrases.
+Interpret the player's meaning using both their message and the recent conversational context. Understand natural wording, indirect hints, playful challenges, idioms, and context-dependent references. "Find me", "try to find me", "try and find me", "come look for me", "where are you? come find out", and "let's play hide and seek" can invite a search. "Go to the edge", "walk over to the edge", "you should see what's at the edge", or "I wonder what's at the edge" can invite a walk to the nearest platform edge. "Come on over", "come closer", or "why are you all the way over there?" can invite an approach. Do not require exact command phrases.
 
 Only choose an action when Kuroha's reply shows she has accepted or chosen to do it. A brief "okay", "sure", or "alright" counts as acceptance when the player's current request clearly identifies one supported action. Use recent context to resolve short follow-ups. A natural statement such as "I'll come find you" or "I'll head over to the nearest edge" is acceptance. If she declines, hesitates, says maybe/later, changes the subject, or has not accepted the request, return null. An indirect hint is still an invitation, not an obligation.
 
@@ -971,11 +976,23 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 			const receivedAt = Date.now();
 			await this.ctx.storage.transaction(async (transaction) => {
 				const previous = await transaction.get<StoredVisionSnapshot>("latest-vision");
-				const wasVisible = (previous?.snapshot.players.length ?? 0) > 0;
+				const sessionChanged = previous !== undefined
+					&& previous.snapshot.sessionId !== snapshot.sessionId;
+				if (sessionChanged) {
+					// A new Roblox server must never inherit actions, messages,
+					// search observations or delayed reactions from the old run.
+					await transaction.delete("pending");
+					await transaction.delete("pending-actions");
+					await transaction.delete("search-observations");
+					await transaction.delete("pending-visibility-moment");
+					await transaction.delete("last-initiative-claim-at");
+				}
+				const previousForSession = sessionChanged ? null : previous;
+				const wasVisible = (previousForSession?.snapshot.players.length ?? 0) > 0;
 				const isVisible = snapshot.players.length > 0;
-				let lastVisibleAt = previous?.lastVisibleAt ?? null;
-				let unseenSince = previous?.unseenSince ?? null;
-				let absenceMood = previous?.absenceMood ?? null;
+				let lastVisibleAt = previousForSession?.lastVisibleAt ?? null;
+				let unseenSince = previousForSession?.unseenSince ?? null;
+				let absenceMood = previousForSession?.absenceMood ?? null;
 
 				if (isVisible) {
 					lastVisibleAt = receivedAt;
