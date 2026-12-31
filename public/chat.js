@@ -25,6 +25,8 @@ const gameAwarenessStatus = document.getElementById("game-awareness-status");
 
 let accessPassphrase = "";
 let conversationContext = [];
+let isGameRunning = false;
+const defaultMessagePlaceholder = messageInput.getAttribute("placeholder") || "Write a message...";
 let isProcessing = false;
 let isBridgeTestProcessing = false;
 let isGameAwarenessRefreshing = false;
@@ -47,6 +49,25 @@ function setStatus(element, message, isError = false) {
   element.classList.toggle("error", isError);
 }
 
+function setGameRunning(running) {
+  const wasRunning = isGameRunning;
+  isGameRunning = running === true;
+
+  messageInput.disabled = !isGameRunning || isProcessing;
+  sendButton.disabled = !isGameRunning || isProcessing;
+  messageInput.placeholder = isGameRunning
+    ? defaultMessagePlaceholder
+    : "Start Roblox to chat with Kuroha.";
+
+  if (!isGameRunning) {
+    stopAutonomousSpeech();
+  } else if (!wasRunning) {
+    refreshSearchObservations();
+    scheduleAutonomousSpeech(18000);
+  }
+}
+
+
 function stopGameAwarenessPolling() {
   if (gameAwarenessTimer !== null) {
     window.clearInterval(gameAwarenessTimer);
@@ -62,7 +83,7 @@ function stopSearchObservationPolling() {
 }
 
 async function refreshSearchObservations() {
-  if (!accessPassphrase || companionPanel.hidden || isSearchObservationsRefreshing) {
+  if (!accessPassphrase || companionPanel.hidden || !isGameRunning || isSearchObservationsRefreshing) {
     return;
   }
 
@@ -81,9 +102,16 @@ async function refreshSearchObservations() {
       stopAutonomousSpeech();
       accessPassphrase = "";
       conversationContext = [];
+      setGameRunning(false);
       companionPanel.hidden = true;
       unlockPanel.hidden = false;
       setStatus(unlockStatus, "Your session expired. Please unlock again.", true);
+      return;
+    }
+
+    if (result.gameRunning === false) {
+      setGameRunning(false);
+      gameAwarenessStatus.textContent = "Game: not running — start Roblox to chat with Kuroha.";
       return;
     }
 
@@ -126,7 +154,7 @@ function stopAutonomousSpeech() {
 function scheduleAutonomousSpeech(delayMs = 18000 + Math.random() * 7000) {
   stopAutonomousSpeech();
 
-  if (!accessPassphrase || companionPanel.hidden || document.visibilityState !== "visible") {
+  if (!accessPassphrase || companionPanel.hidden || !isGameRunning || document.visibilityState !== "visible") {
     return;
   }
 
@@ -136,7 +164,7 @@ function scheduleAutonomousSpeech(delayMs = 18000 + Math.random() * 7000) {
 async function requestAutonomousSpeech() {
   autonomousSpeechTimer = null;
 
-  if (!accessPassphrase || companionPanel.hidden || document.visibilityState !== "visible") {
+  if (!accessPassphrase || companionPanel.hidden || !isGameRunning || document.visibilityState !== "visible") {
     return;
   }
 
@@ -169,9 +197,16 @@ async function requestAutonomousSpeech() {
       stopAutonomousSpeech();
       accessPassphrase = "";
       conversationContext = [];
+      setGameRunning(false);
       companionPanel.hidden = true;
       unlockPanel.hidden = false;
       setStatus(unlockStatus, "Your session expired. Please unlock again.", true);
+      return;
+    }
+
+    if (result.gameRunning === false) {
+      setGameRunning(false);
+      gameAwarenessStatus.textContent = "Game: not running — start Roblox to chat with Kuroha.";
       return;
     }
 
@@ -267,6 +302,7 @@ async function refreshGameAwareness() {
       stopAutonomousSpeech();
       accessPassphrase = "";
       conversationContext = [];
+      setGameRunning(false);
       companionPanel.hidden = true;
       unlockPanel.hidden = false;
       setStatus(unlockStatus, "Your session expired. Please unlock again.", true);
@@ -277,9 +313,13 @@ async function refreshGameAwareness() {
       throw new Error("Game awareness refresh failed.");
     }
 
-    gameAwarenessStatus.textContent = describeGameAwareness(result);
+    setGameRunning(result.available === true);
+    gameAwarenessStatus.textContent = isGameRunning
+      ? describeGameAwareness(result)
+      : "Game: not running — start Roblox to chat with Kuroha.";
   } catch {
-    gameAwarenessStatus.textContent = "Game: temporarily unavailable";
+    setGameRunning(false);
+    gameAwarenessStatus.textContent = "Game: connection unavailable — chat is paused.";
   } finally {
     isGameAwarenessRefreshing = false;
   }
@@ -362,6 +402,8 @@ async function unlock(event) {
     accessInput.value = "";
     unlockPanel.hidden = true;
     companionPanel.hidden = false;
+    setGameRunning(false);
+    gameAwarenessStatus.textContent = "Game: waiting for Roblox...";
     startGameAwarenessPolling();
     startSearchObservationPolling();
     startAutonomousSpeech();
@@ -414,7 +456,7 @@ function setThinking(isThinking) {
 async function sendMessage(event) {
   event.preventDefault();
   const text = messageInput.value.trim();
-  if (!text || isProcessing || isAutonomousSpeechProcessing || !accessPassphrase) return;
+  if (!text || isProcessing || isAutonomousSpeechProcessing || !accessPassphrase || !isGameRunning) return;
 
   isProcessing = true;
   sendButton.disabled = true;
@@ -451,10 +493,16 @@ async function sendMessage(event) {
       stopAutonomousSpeech();
       accessPassphrase = "";
       conversationContext = [];
+      setGameRunning(false);
       companionPanel.hidden = true;
       unlockPanel.hidden = false;
       setStatus(unlockStatus, "Your session expired. Please unlock again.", true);
       return;
+    }
+
+    if (result.gameRunning === false) {
+      setGameRunning(false);
+      gameAwarenessStatus.textContent = "Game: not running — start Roblox to chat with Kuroha.";
     }
 
     if (!response.ok) {
@@ -493,8 +541,8 @@ async function sendMessage(event) {
   } finally {
     setThinking(false);
     isProcessing = false;
-    sendButton.disabled = false;
-    messageInput.disabled = false;
+    sendButton.disabled = !isGameRunning;
+    messageInput.disabled = !isGameRunning;
     focusComposerOnDesktop();
     scrollHistoryToBottom();
     scheduleAutonomousSpeech(18000 + Math.random() * 7000);
