@@ -203,9 +203,9 @@ function answerPlayerVisibilityQuestion(
 	snapshot: GameVisionSnapshot | null,
 ): string | null {
 	const normalized = userMessage.toLowerCase();
-	const asksAboutSeeing = /\b(see|seeing|spot|notice|looking at)\\b/.test(normalized)
-		&& /\b(me|my avatar|my character|my player)\\b/.test(normalized)
-		&& /\b(can|could|do|does|are|am|still|able)\\b/.test(normalized);
+	const asksAboutSeeing = /\b(see|seeing|spot|notice|looking at)\b/.test(normalized)
+		&& /\b(me|my avatar|my character|my player)\b/.test(normalized)
+		&& /\b(can|could|do|does|are|am|still|able)\b/.test(normalized);
 	if (!asksAboutSeeing) return null;
 
 	if (!snapshot) {
@@ -497,7 +497,7 @@ async function handleCompanionRequest(request: Request, env: Env): Promise<Respo
 		if (gameContext) {
 			currentTurnMessages.push({
 				role: "system",
-				content: `LATEST GAME PERCEPTION — AUTHORITATIVE FOR THIS TURN. Ignore any older assistant statement that conflicts with these current facts.\\n${gameContext}`,
+				content: `LATEST GAME PERCEPTION — AUTHORITATIVE FOR THIS TURN. Ignore any older assistant statement that conflicts with these current facts.\n${gameContext}`,
 			});
 		}
 		currentTurnMessages.push(latestUserMessage);
