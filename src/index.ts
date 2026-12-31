@@ -786,7 +786,7 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 		const now = Date.now();
 		try {
 			const stored = await this.ctx.storage.get<StoredVisionSnapshot>("latest-vision");
-			if (!stored || stored.snapshot.players.length > 0 || stored.unseenSince === null) {
+			if (!stored || stored.snapshot.players.length > 0 || typeof stored.unseenSince !== "number") {
 				return;
 			}
 
