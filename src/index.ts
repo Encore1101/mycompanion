@@ -847,6 +847,8 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 			const currentlyVisible = stored.snapshot.players.length > 0;
 			let pendingMoment = await this.ctx.storage.get<PendingVisibilityMoment>("pending-visibility-moment");
 
+			// A loss/found reaction, when one was randomly selected, waits first.
+			// Kuroha then decides whether she actually wants to say anything.
 			if (pendingMoment && pendingMoment.dueAt <= now) {
 				const momentStillMatches = pendingMoment.kind === "found"
 					? currentlyVisible
@@ -864,8 +866,6 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 					await this.ctx.storage.setAlarm(now + 10_000);
 					return;
 				} else {
-					// The moment has passed, but Kuroha still decides whether it
-					// deserves words. Returning __QUIET__ is a valid choice.
 					const claimed = await this.ctx.storage.transaction(async (transaction) => {
 						const lastClaimAt = await transaction.get<number>("last-initiative-claim-at");
 						if (typeof lastClaimAt === "number"
@@ -945,21 +945,18 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 								}
 							}
 						} catch {
-							// A malformed optional comment is treated as silence.
+							// Invalid optional comments are treated as silence.
 						}
 					}
 
-					// Do not deliver a stale comment if the player changed visibility
-					// while the model was deciding whether to speak.
 					const latest = await this.ctx.storage.get<StoredVisionSnapshot>("latest-vision");
 					const currentMoment = await this.ctx.storage.get<PendingVisibilityMoment>("pending-visibility-moment");
 					const latestVisible = (latest?.snapshot.players.length ?? 0) > 0;
-					const stillSameMoment = currentMoment?.id === pendingMoment.id;
 					const latestStillMatches = pendingMoment.kind === "found"
 						? latestVisible
 						: !latestVisible;
 
-					if (stillSameMoment) {
+					if (currentMoment?.id === pendingMoment.id) {
 						await this.ctx.storage.transaction(async (transaction) => {
 							const current = await transaction.get<PendingVisibilityMoment>("pending-visibility-moment");
 							if (current?.id !== pendingMoment?.id) return;
@@ -982,9 +979,7 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 					const latestAfterComment = await this.ctx.storage.get<StoredVisionSnapshot>("latest-vision");
 					const pendingAfterComment = await this.ctx.storage.get<PendingVisibilityMoment>("pending-visibility-moment");
 					const nextTimes: number[] = [];
-					if (pendingAfterComment) {
-						nextTimes.push(pendingAfterComment.dueAt);
-					}
+					if (pendingAfterComment) nextTimes.push(pendingAfterComment.dueAt);
 					if (latestAfterComment
 						&& latestAfterComment.snapshot.players.length === 0
 						&& typeof latestAfterComment.unseenSince === "number") {
@@ -999,8 +994,8 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 				}
 			}
 
-			// Keep any later optional comment scheduled without delaying an
-			// earlier anxiety-triggered search.
+			// Do not replace a later optional message alarm with an earlier,
+			// unrelated periodic check.
 			pendingMoment = await this.ctx.storage.get<PendingVisibilityMoment>("pending-visibility-moment");
 			if (pendingMoment) {
 				const nextTimes = [pendingMoment.dueAt];
@@ -1011,9 +1006,7 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 				return;
 			}
 
-			if (currentlyVisible || typeof stored.unseenSince !== "number") {
-				return;
-			}
+			if (currentlyVisible || typeof stored.unseenSince !== "number") return;
 
 			const unseenSeconds = Math.max(0, Math.floor((now - stored.unseenSince) / 1000));
 			if (unseenSeconds < 63) {
@@ -1031,8 +1024,6 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 				return;
 			}
 
-			// Share the same initiative cooldown as the webpage and avoid
-			// stacking another action while Roblox still has one queued.
 			const claimed = await this.ctx.storage.transaction(async (transaction) => {
 				const lastClaimAt = await transaction.get<number>("last-initiative-claim-at");
 				if (typeof lastClaimAt === "number"
@@ -1057,6 +1048,17 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 				return;
 			}
 
+			const mood = stored.absenceMood ?? "curious";
+			const moodChoicePrompt =
+				"Your current absence mood is " + mood + ". You have not seen the player for " + unseenSeconds
+				+ " seconds, but being unseen is not an instruction to search. Decide for yourself what you feel like doing now. "
+				+ "If your mood is independent, you can be completely comfortable doing your own thing, wandering farther on the platform, or staying still; do not search just because the player is out of sight. "
+				+ "If curious, you may continue your own plans or casually look around. "
+				+ "If concerned and your anxiety is genuinely high, you may choose to look around for the player; use a running search only if it feels urgent. "
+				+ "You may also choose one short independent walk or run in a direction you choose yourself. "
+				+ "Allowed actions are null, walk_toward, run_toward, or search_for_player with pace walk/run. "
+				+ "You may speak naturally, or use reply " + AUTONOMOUS_QUIET_TOKEN + " and act silently. Never choose an action just because a timer fired.";
+
 			const result = await this.env.AI.run<typeof MODEL_ID>(MODEL_ID, {
 				messages: [
 					{ role: "system", content: COMPANION_SYSTEM_PROMPT },
@@ -1065,17 +1067,14 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 						content: "LATEST GAME PERCEPTION — AUTHORITATIVE FOR THIS MOMENT.\n" + gameContext,
 					},
 					{ role: "system", content: AUTONOMOUS_SPEECH_PROMPT },
-					{
-						role: "system",
-						content: "You have been out of sight of the player long enough to become very worried. You are not being ordered by a script, but your own rising concern should make you seriously want to look for them. If you choose to search, the only allowed action is search_for_player with pace run. You may tell the player what you are doing, or you may begin the search silently with reply __QUIET__. Do not stay still merely because you have no words, and never claim to know where the player is.",
-					},
+					{ role: "system", content: moodChoicePrompt },
 					{
 						role: "user",
-						content: "You have not seen the player for a while. Do you want to go and look for them now? You may do so without saying anything. Reply in the exact JSON format.",
+						content: "You have not seen the player for a while. Given your own mood and interests, would you like to keep doing your own thing, take a small walk, look around for them, or remain still? You may do any movement silently. Reply in the exact JSON format.",
 					},
 				],
 				max_completion_tokens: 180,
-				temperature: 0.8,
+				temperature: 0.9,
 				chat_template_kwargs: { enable_thinking: false },
 				reasoning_effort: null,
 			}) as unknown as {
@@ -1092,7 +1091,7 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 			const firstBrace = modelText.indexOf("{");
 			const lastBrace = modelText.lastIndexOf("}");
 			if (firstBrace < 0 || lastBrace <= firstBrace) {
-				await this.ctx.storage.setAlarm(now + 20_000);
+				await this.ctx.storage.setAlarm(now + 60_000);
 				return;
 			}
 
@@ -1103,26 +1102,41 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 					action?: unknown;
 				};
 			} catch {
-				await this.ctx.storage.setAlarm(now + 20_000);
+				await this.ctx.storage.setAlarm(now + 60_000);
 				return;
 			}
 
-			const reply = typeof decision.reply === "string" ? decision.reply.trim() : "";
-			const action = parseCompanionGameAction(decision.action);
-			if (!reply
-				|| (reply !== AUTONOMOUS_QUIET_TOKEN && reply.includes(AUTONOMOUS_QUIET_TOKEN))
-				|| action?.type !== "search_for_player"
-				|| action.pace !== "run") {
-				await this.ctx.storage.setAlarm(now + 20_000);
+			const reply = typeof decision.reply === "string"
+				? decision.reply.trim()
+				: AUTONOMOUS_QUIET_TOKEN;
+			const isQuiet = reply === AUTONOMOUS_QUIET_TOKEN || reply.includes(AUTONOMOUS_QUIET_TOKEN);
+			const parsedAction = parseCompanionGameAction(decision.action);
+			const action = parsedAction
+				&& (parsedAction.type === "walk_toward"
+					|| parsedAction.type === "run_toward"
+					|| parsedAction.type === "search_for_player")
+				? parsedAction
+				: null;
+
+			if ((!reply || isQuiet) && !action) {
+				await this.ctx.storage.setAlarm(now + 60_000);
+				return;
+			}
+			if (!reply || (!isQuiet && (reply.length > 500 || reply.includes(AUTONOMOUS_QUIET_TOKEN)))) {
+				await this.ctx.storage.setAlarm(now + 60_000);
 				return;
 			}
 
-			// Recheck perception after generation; the player may have come
-			// back into view while the model was responding.
+			// A new sighting or a separate movement may have happened while the
+			// model was deciding. Never queue a stale search or wandering step.
 			const latest = await this.ctx.storage.get<StoredVisionSnapshot>("latest-vision");
-			if (!latest || latest.snapshot.players.length > 0) {
+			if (!latest
+				|| latest.snapshot.players.length > 0
+				|| latest.unseenSince !== stored.unseenSince) {
 				if (latest?.snapshot.players.length) {
 					await this.ctx.storage.deleteAlarm();
+				} else {
+					await this.ctx.storage.setAlarm(now + 30_000);
 				}
 				return;
 			}
@@ -1133,19 +1147,19 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 
 			const queued = await this.ctx.storage.transaction(async (transaction) => {
 				const pending = await transaction.get<QueuedCompanionAction[]>("pending-actions") ?? [];
-				const fresh = pending.filter((item) => item.expiresAt > now);
-				if (fresh.length >= MAX_PENDING_ACTIONS) {
-					return false;
+				const freshPending = pending.filter((item) => item.expiresAt > now);
+				if (action) {
+					if (freshPending.length >= MAX_PENDING_ACTIONS) return false;
+					freshPending.push({
+						id: crypto.randomUUID(),
+						createdAt: now,
+						expiresAt: now + ACTION_QUEUE_TTL_MS,
+						action,
+					});
+					await transaction.put("pending-actions", freshPending);
 				}
-				fresh.push({
-					id: crypto.randomUUID(),
-					createdAt: now,
-					expiresAt: now + ACTION_QUEUE_TTL_MS,
-					action,
-				});
-				await transaction.put("pending-actions", fresh);
 
-				if (reply !== AUTONOMOUS_QUIET_TOKEN) {
+				if (!isQuiet) {
 					const observations = await transaction.get<QueuedSearchObservation[]>("search-observations") ?? [];
 					const freshObservations = observations.filter((item) => now - item.createdAt <= SEARCH_OBSERVATION_TTL_MS);
 					if (freshObservations.length < MAX_PENDING_SEARCH_OBSERVATIONS) {
@@ -1160,9 +1174,12 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 				return true;
 			});
 
-			await this.ctx.storage.setAlarm(now + (queued ? 25_000 : 20_000));
+			await this.ctx.storage.setAlarm(now + (action?.type === "search_for_player" ? 45_000 : 60_000));
+			if (!queued) {
+				await this.ctx.storage.setAlarm(now + 20_000);
+			}
 		} catch (error) {
-			console.warn("Kuroha's anxiety-driven search check failed:", error);
+			console.warn("Kuroha's mood-based absence decision failed:", error);
 			await this.ctx.storage.setAlarm(Date.now() + 30_000);
 		}
 	}
