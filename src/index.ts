@@ -377,8 +377,10 @@ function formatVisionContext(stored: StoredVisionSnapshot | null): string | null
 		snapshot.companionPosition.x,
 		snapshot.companionPosition.z,
 	);
-	const movementDescription = snapshot.isSearchingForPlayer
-		? "You are currently looking around for the player. Do not start another search while this search is in progress."
+	const movementDescription = snapshot.isSearchingForPlayer && snapshot.companionRunning
+		? "You are currently running around, looking for the player. Do not start another search while this search is in progress."
+		: snapshot.isSearchingForPlayer
+			? "You are currently looking around for the player. Do not start another search while this search is in progress."
 		: snapshot.isFollowingPlayer
 			? "You are currently following the player."
 			: snapshot.companionMoving && snapshot.companionRunning
