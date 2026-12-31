@@ -21,11 +21,18 @@ const sendButton = document.getElementById("send-button");
 const thinkingStatus = document.getElementById("thinking-status");
 const bridgeTestButton = document.getElementById("bridge-test-button");
 const bridgeTestStatus = document.getElementById("bridge-test-status");
+const shareScreenButton = document.getElementById("share-screen-button");
+const captureFrameButton = document.getElementById("capture-frame-button");
+const stopScreenShareButton = document.getElementById("stop-screen-share-button");
+const screenPreview = document.getElementById("screen-preview");
+const visionStatus = document.getElementById("vision-status");
 
 let accessPassphrase = "";
 let conversationContext = [];
 let isProcessing = false;
 let isBridgeTestProcessing = false;
+let isCapturingFrame = false;
+let screenStream = null;
 
 function setStatus(element, message, isError = false) {
   element.textContent = message;
@@ -72,6 +79,183 @@ async function sendBridgeTest() {
   } finally {
     isBridgeTestProcessing = false;
     bridgeTestButton.disabled = false;
+  }
+}
+
+async function startScreenShare() {
+  if (!accessPassphrase || screenStream) return;
+
+  if (!navigator.mediaDevices?.getDisplayMedia) {
+    setStatus(visionStatus, "This browser does not support screen sharing. Please use desktop Chrome or Edge.", true);
+    return;
+  }
+
+  shareScreenButton.disabled = true;
+  setStatus(visionStatus, "Choose the Roblox window in the browser's sharing dialog...");
+
+  try {
+    const stream = await navigator.mediaDevices.getDisplayMedia({
+      video: { frameRate: { ideal: 12, max: 20 } },
+      audio: false,
+    });
+
+    screenStream = stream;
+    screenPreview.srcObject = stream;
+    screenPreview.hidden = false;
+    await screenPreview.play();
+
+    shareScreenButton.hidden = true;
+    captureFrameButton.disabled = false;
+    stopScreenShareButton.hidden = false;
+    setStatus(visionStatus, "Roblox window connected. Take a picture whenever you want Kuroha to look.");
+    
+    const [track] = stream.getVideoTracks();
+    track?.addEventListener("ended", stopScreenShare, { once: true });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "NotAllowedError") {
+      setStatus(visionStatus, "Screen sharing was cancelled or not allowed.", true);
+    } else {
+      setStatus(
+        visionStatus,
+        error instanceof Error ? error.message : "Could not share the Roblox window.",
+        true,
+      );
+    }
+    shareScreenButton.disabled = false;
+  }
+}
+
+function stopScreenShare() {
+  const stream = screenStream;
+  screenStream = null;
+  if (stream) {
+    for (const track of stream.getTracks()) {
+      track.stop();
+    }
+  }
+
+  screenPreview.pause();
+  screenPreview.srcObject = null;
+  screenPreview.hidden = true;
+  shareScreenButton.hidden = false;
+  shareScreenButton.disabled = false;
+  captureFrameButton.disabled = true;
+  stopScreenShareButton.hidden = true;
+
+  if (!isCapturingFrame) {
+    setStatus(visionStatus, "Screen sharing stopped. Share the Roblox window again to send another picture.");
+  }
+}
+
+function appendImageObservation(imageUrl, caption, capturedAt) {
+  if (emptyState?.isConnected) {
+    emptyState.remove();
+  }
+
+  const row = document.createElement("article");
+  row.className = "message-row vision-row";
+
+  const name = document.createElement("div");
+  name.className = "message-name";
+  name.textContent = "Image received by Kuroha";
+
+  const card = document.createElement("div");
+  card.className = "vision-image-card";
+
+  const image = document.createElement("img");
+  image.src = imageUrl;
+  image.alt = "Roblox window image sent to Kuroha";
+  image.loading = "lazy";
+  image.decoding = "async";
+
+  const description = document.createElement("div");
+  description.className = "vision-image-caption";
+  description.textContent = caption;
+
+  const time = document.createElement("time");
+  time.className = "vision-image-time";
+  time.dateTime = new Date(capturedAt).toISOString();
+  time.textContent = `Captured ${new Date(capturedAt).toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+  })}`;
+
+  description.appendChild(time);
+  card.append(image, description);
+  row.append(name, card);
+  chatHistory.appendChild(row);
+  scrollHistoryToBottom();
+}
+
+async function captureFrameForKuroha() {
+  if (!screenStream || isCapturingFrame || !accessPassphrase) return;
+
+  if (!screenPreview.videoWidth || !screenPreview.videoHeight) {
+    setStatus(visionStatus, "The shared window is not ready yet. Try again in a moment.", true);
+    return;
+  }
+
+  isCapturingFrame = true;
+  captureFrameButton.disabled = true;
+  setStatus(visionStatus, "Sending the picture to Kuroha for analysis...");
+
+  try {
+    const sourceWidth = screenPreview.videoWidth;
+    const sourceHeight = screenPreview.videoHeight;
+    const maxWidth = 1024;
+    const scale = Math.min(1, maxWidth / sourceWidth);
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(sourceWidth * scale));
+    canvas.height = Math.max(1, Math.round(sourceHeight * scale));
+
+    const context = canvas.getContext("2d", { alpha: false });
+    if (!context) {
+      throw new Error("Could not prepare the screenshot.");
+    }
+    context.drawImage(screenPreview, 0, 0, canvas.width, canvas.height);
+
+    const image = canvas.toDataURL("image/jpeg", 0.68);
+    const capturedAt = Date.now();
+
+    const response = await fetch("/api/vision/frame", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${accessPassphrase}`,
+      },
+      body: JSON.stringify({ image, capturedAt }),
+      cache: "no-store",
+    });
+    const result = await response.json().catch(() => ({}));
+
+    if (response.status === 401) {
+      accessPassphrase = "";
+      conversationContext = [];
+      stopScreenShare();
+      companionPanel.hidden = true;
+      unlockPanel.hidden = false;
+      setStatus(unlockStatus, "Your session expired. Please unlock again.", true);
+      return;
+    }
+    if (!response.ok || result.ok !== true || typeof result.caption !== "string") {
+      throw new Error(
+        typeof result.error === "string"
+          ? result.error
+          : "Kuroha could not receive this picture.",
+      );
+    }
+
+    appendImageObservation(image, result.caption, capturedAt);
+    setStatus(visionStatus, "Kuroha received the picture and has updated her visual understanding.");
+  } catch (error) {
+    setStatus(
+      visionStatus,
+      error instanceof Error ? error.message : "Could not send this picture to Kuroha.",
+      true,
+    );
+  } finally {
+    isCapturingFrame = false;
+    captureFrameButton.disabled = !screenStream;
   }
 }
 
@@ -238,6 +422,9 @@ async function sendMessage(event) {
 unlockForm.addEventListener("submit", unlock);
 messageForm.addEventListener("submit", sendMessage);
 bridgeTestButton.addEventListener("click", sendBridgeTest);
+shareScreenButton.addEventListener("click", startScreenShare);
+captureFrameButton.addEventListener("click", captureFrameForKuroha);
+stopScreenShareButton.addEventListener("click", stopScreenShare);
 
 messageInput.addEventListener("keydown", (event) => {
   if (event.key === "Enter" && !event.shiftKey) {
