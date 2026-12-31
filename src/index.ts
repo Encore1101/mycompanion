@@ -541,6 +541,70 @@ async function parseCompanionMessages(request: Request): Promise<CompanionMessag
 	return messages;
 }
 
+function extractVisionText(value: unknown, depth = 0, visited = new Set<object>()): string | null {
+	if (typeof value === "string") {
+		const trimmed = value.trim();
+		return trimmed.length > 0 ? trimmed : null;
+	}
+	if (!value || typeof value !== "object" || depth > 5 || visited.has(value)) return null;
+	visited.add(value);
+
+	if (Array.isArray(value)) {
+		for (const item of value) {
+			const found = extractVisionText(item, depth + 1, visited);
+			if (found) return found;
+		}
+		return null;
+	}
+
+	const record = value as Record<string, unknown>;
+	const preferredKeys = ["answer", "caption", "description", "response", "text", "content", "output_text"];
+	for (const key of preferredKeys) {
+		const found = extractVisionText(record[key], depth + 1, visited);
+		if (found) return found;
+	}
+	for (const [key, nested] of Object.entries(record)) {
+		if (["metrics", "points", "objects", "reasoning"].includes(key)) continue;
+		const found = extractVisionText(nested, depth + 1, visited);
+		if (found) return found;
+	}
+	return null;
+}
+
+function describeVisionOutput(value: unknown): {
+	outputType: string;
+	outputKeys: string[];
+	fieldTypes: Record<string, string>;
+	finishReason: string | null;
+	outputTokens: number | null;
+} {
+	if (!value || typeof value !== "object") {
+		return {
+			outputType: typeof value,
+			outputKeys: [],
+			fieldTypes: {},
+			finishReason: null,
+			outputTokens: null,
+		};
+	}
+	const record = value as Record<string, unknown>;
+	const metrics = record.metrics && typeof record.metrics === "object"
+		? record.metrics as Record<string, unknown>
+		: null;
+	const outputKeys = Object.keys(record);
+	const fieldTypes: Record<string, string> = {};
+	for (const key of outputKeys) {
+		fieldTypes[key] = record[key] === null ? "null" : Array.isArray(record[key]) ? "array" : typeof record[key];
+	}
+	return {
+		outputType: Array.isArray(value) ? "array" : "object",
+		outputKeys,
+		fieldTypes,
+		finishReason: typeof record.finish_reason === "string" ? record.finish_reason : null,
+		outputTokens: metrics && typeof metrics.output_tokens === "number" ? metrics.output_tokens : null,
+	};
+}
+
 async function handleVisionFrameRequest(request: Request, env: Env): Promise<Response> {
 	const bodyText = await request.text();
 	if (bodyText.length > MAX_IMAGE_DATA_CHARS + 1000) {
@@ -577,55 +641,22 @@ async function handleVisionFrameRequest(request: Request, env: Env): Promise<Res
 
 	try {
 		const result = await env.AI.run<typeof VISION_MODEL_ID>(VISION_MODEL_ID, {
-			task: "caption",
+			task: "query",
 			image,
-			caption_length: "long",
-			max_tokens: 512,
-			temperature: 0.2,
-		}) as unknown as {
-			caption?: unknown;
-			description?: unknown;
-			answer?: unknown;
-			response?: unknown;
-			result?: unknown;
-			output?: unknown;
-		};
+			question: "Describe this image clearly and accurately. Identify the main visible subjects, their appearance and clothing, their positions, and the surrounding scene. Do not guess details that cannot be seen.",
+			reasoning: false,
+			max_tokens: 384,
+			temperature: 0.1,
+			stream: false,
+		}) as unknown;
 
-		const nestedResult = result.result && typeof result.result === "object"
-			? result.result as Record<string, unknown>
-			: null;
-		const nestedOutput = result.output && typeof result.output === "object"
-			? result.output as Record<string, unknown>
-			: null;
-		const captionCandidates = [
-			result.caption,
-			result.description,
-			result.answer,
-			result.response,
-			nestedResult?.caption,
-			nestedResult?.description,
-			nestedResult?.answer,
-			nestedOutput?.caption,
-			nestedOutput?.description,
-			nestedOutput?.answer,
-		];
-		const caption = captionCandidates.find(
-			(value): value is string => typeof value === "string" && value.trim().length > 0,
-		)?.trim() ?? null;
+		const caption = extractVisionText(result);
 		if (!caption) {
-			const outputKeys = Object.keys(result);
-			const nestedKeys = [
-				...(nestedResult ? Object.keys(nestedResult).map((key) => "result." + key) : []),
-				...(nestedOutput ? Object.keys(nestedOutput).map((key) => "output." + key) : []),
-			];
-			console.error("Vision model returned no recognized caption text.", {
-				outputKeys,
-				nestedKeys,
-				finishReason: typeof result.finish_reason === "string" ? result.finish_reason : null,
-			});
+			const diagnostic = describeVisionOutput(result);
+			console.error("Moondream returned no recognized caption text.", diagnostic);
 			return jsonResponse({
-				error: "The vision model responded, but its text field was not recognized.",
-				debug: { outputKeys, nestedKeys },
+				error: "Moondream returned an unexpected response. Please share the model output fields.",
+				debug: diagnostic,
 			}, 502);
 		}
 
