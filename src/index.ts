@@ -240,7 +240,7 @@ function answerPlayerVisibilityQuestion(
 	if (nearest.inFieldOfView && !nearest.lineOfSight) {
 		return "You're close. There's something between us.";
 	}
-	return "You're nearby.";
+	return "You're nearby, just outside where I'm looking.";
 }
 
 function describePlatformLocation(x: number, z: number): string {
@@ -314,10 +314,10 @@ function formatVisionContext(stored: StoredVisionSnapshot | null): string | null
 	const nearest = [...snapshot.players].sort((a, b) => a.distance - b.distance)[0];
 	const playerDescription = nearest
 		? nearest.visible
-			? "You can see the player clearly, nearby."
-			: nearest.inFieldOfView && !nearest.lineOfSight
-				? "The player is close by. Something is between you and them."
-				: "The player is nearby. You know where they are, even though they are not directly in front of you."
+			? "The player is within your view, and you can see them clearly."
+			: nearest.inFieldOfView
+				? "The player is in front of you, but something is blocking your view."
+				: "The player is nearby, just outside where you're looking."
 		: "You don't currently sense a player nearby.";
 
 	const relativeLocation = describePlatformLocation(
@@ -534,6 +534,52 @@ async function parseCompanionMessages(request: Request): Promise<CompanionMessag
 	return messages;
 }
 
+async function handleGameAwarenessRequest(env: Env): Promise<Response> {
+	try {
+		const mailboxId = env.COMPANION_BRIDGE.idFromName("kuroha-main");
+		const mailbox = env.COMPANION_BRIDGE.get(mailboxId);
+		const response = await mailbox.fetch("https://companion-bridge/latest-vision");
+		if (!response.ok) {
+			return jsonResponse({ available: false });
+		}
+
+		const result = await response.json() as {
+			vision?: GameVisionSnapshot | null;
+			ageMs?: number | null;
+		};
+		if (!result.vision
+			|| typeof result.ageMs !== "number"
+			|| result.ageMs < 0
+			|| result.ageMs > MAX_VISION_AGE_MS) {
+			return jsonResponse({ available: false });
+		}
+
+		const snapshot = result.vision;
+		const nearest = [...snapshot.players].sort((a, b) => a.distance - b.distance)[0];
+		const playerState = !nearest
+			? "not-nearby"
+			: nearest.visible
+				? "visible"
+				: nearest.inFieldOfView
+					? "blocked"
+					: "outside-view";
+
+		return jsonResponse({
+			available: true,
+			location: describePlatformLocation(
+				snapshot.companionPosition.x,
+				snapshot.companionPosition.z,
+			),
+			playerState,
+			ageMs: result.ageMs,
+			updatedAt: Date.now() - result.ageMs,
+		});
+	} catch (error) {
+		console.warn("Could not read the latest game awareness for the website:", error);
+		return jsonResponse({ available: false });
+	}
+}
+
 async function handleCompanionRequest(request: Request, env: Env): Promise<Response> {
 	const parsedMessages = await parseCompanionMessages(request);
 	if (parsedMessages instanceof Response) {
@@ -733,6 +779,17 @@ export default {
 				return jsonResponse({ error: "Unauthorized." }, 401);
 			}
 			return jsonResponse({ authorized: true });
+		}
+
+		// The unlocked private chat quietly refreshes this status every five seconds.
+		if (url.pathname === "/api/game-awareness") {
+			if (request.method !== "GET") {
+				return jsonResponse({ error: "Method not allowed." }, 405);
+			}
+			if (!isAuthorized(request, env.KUROHA_CHAT_PASSWORD)) {
+				return jsonResponse({ error: "Unauthorized." }, 401);
+			}
+			return handleGameAwarenessRequest(env);
 		}
 
 		if (url.pathname === "/api/companion") {
