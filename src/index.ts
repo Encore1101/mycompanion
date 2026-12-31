@@ -386,6 +386,7 @@ Allowed action names:
 - turn_right: Kuroha agrees to turn 90 degrees to her right, in place.
 - turn_180: Kuroha agrees to turn around 180 degrees in place, ending facing the opposite direction.
 - turn_360: Kuroha agrees to make one complete 360-degree spin in place, ending facing the direction she started.
+- jump: Kuroha clearly agrees to jump once. The movement controller accepts this only while she is grounded.
 - stop_moving: Kuroha agrees to stop walking or stay where she is.
 - walk_toward with direction left, right, near, far, near_left, near_right, far_left, far_right, or toward_center: Kuroha agrees to take a short walk in that direction.
 
@@ -433,6 +434,7 @@ type CompanionGameAction =
 	| { type: "turn_right" }
 	| { type: "turn_180" }
 	| { type: "turn_360" }
+	| { type: "jump" }
 	| { type: "stop_moving" }
 	| { type: "walk_toward"; direction: CompanionWalkDirection };
 
@@ -649,6 +651,7 @@ function parseCompanionGameAction(value: unknown): CompanionGameAction | null {
 		case "turn_right":
 		case "turn_180":
 		case "turn_360":
+		case "jump":
 		case "stop_moving":
 			return { type };
 		default:
@@ -974,7 +977,7 @@ async function handleAutonomousThought(request: Request, env: Env): Promise<Resp
 }
 
 function mayBePhysicalActionRequest(message: string): boolean {
-	return /\b(go|walk|move|moving|come|follow|stop|turn|face|look|stay|wait|stand|middle|center|away|closer|nearer|behind|around|step|stroll|wander|approach|join|left|right|near|far|toward|towards|spin|rotate|rotation|quarter|180|360|degrees?)\b/i.test(message);
+	return /\b(go|walk|move|moving|come|follow|stop|turn|face|look|stay|wait|stand|middle|center|away|closer|nearer|behind|around|step|stroll|wander|approach|join|left|right|near|far|toward|towards|spin|rotate|rotation|quarter|180|360|degrees?|jump|hop)\b/i.test(message);
 }
 
 async function decideAcceptedGameAction(
