@@ -223,7 +223,8 @@ function formatVisionContext(stored: StoredVisionSnapshot | null): string | null
 		"Use these observations as current facts only while this block is present. If no fresh observation is supplied, say you cannot currently tell what is happening in the game.",
 	].join("\n");
 }
-\nconst MAX_BODY_CHARS = 12_000;
+
+const MAX_BODY_CHARS = 12_000;
 const MAX_MESSAGES = 10;
 const MAX_MESSAGE_CHARS = 2_000;
 
