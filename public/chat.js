@@ -362,6 +362,7 @@ async function sendMessage(event) {
 
     if (response.status === 401) {
       stopGameAwarenessPolling();
+      stopAutonomousSpeech();
       accessPassphrase = "";
       conversationContext = [];
       companionPanel.hidden = true;
