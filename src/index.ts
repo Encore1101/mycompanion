@@ -164,6 +164,8 @@ type GameVisionSnapshot = {
 	timestamp: number;
 	companionPosition: VisionVector;
 	facingDirection: VisionVector;
+	companionMoving: boolean;
+	isFollowingPlayer: boolean;
 	fieldOfViewDegrees: number;
 	playerSightRange: number;
 	players: VisionPlayerObservation[];
@@ -194,6 +196,8 @@ function sanitizeVisionSnapshot(value: unknown): GameVisionSnapshot | null {
 	const facingDirection = readVisionVector(raw.facingDirection);
 	if (!companionPosition || !facingDirection) return null;
 	if (typeof raw.timestamp !== "number" || !Number.isFinite(raw.timestamp)) return null;
+	const companionMoving = raw.companionMoving === true;
+	const isFollowingPlayer = raw.isFollowingPlayer === true;
 	if (typeof raw.fieldOfViewDegrees !== "number" || raw.fieldOfViewDegrees < 1 || raw.fieldOfViewDegrees > 180) return null;
 	if (typeof raw.playerSightRange !== "number" || raw.playerSightRange < 1 || raw.playerSightRange > 250) return null;
 	if (!Array.isArray(raw.players) || raw.players.length > 16) return null;
@@ -229,6 +233,8 @@ function sanitizeVisionSnapshot(value: unknown): GameVisionSnapshot | null {
 		timestamp: raw.timestamp,
 		companionPosition,
 		facingDirection,
+		companionMoving,
+		isFollowingPlayer,
 		fieldOfViewDegrees: raw.fieldOfViewDegrees,
 		playerSightRange: raw.playerSightRange,
 		players,
@@ -343,10 +349,16 @@ function formatVisionContext(stored: StoredVisionSnapshot | null): string | null
 		snapshot.companionPosition.x,
 		snapshot.companionPosition.z,
 	);
+	const movementDescription = snapshot.isFollowingPlayer
+		? "You are currently following the player."
+		: snapshot.companionMoving
+			? "You are currently walking."
+			: "You are currently standing still.";
 
 	return [
 		"YOUR CURRENT POSITION AND AWARENESS:",
 		`You are currently ${relativeLocation}.`,
+		movementDescription,
 		playerDescription,
 		"This is your real, current spatial awareness. If the player asks where you are, describe this relative location naturally. Do not mention it during unrelated conversation.",
 		"Treat these as current facts. Speak naturally about locations, never recite coordinates, axis names, or technical explanations.",
@@ -539,6 +551,11 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 				const lastClaimAt = await transaction.get<number>("last-initiative-claim-at");
 				if (typeof lastClaimAt === "number"
 					&& now - lastClaimAt < AUTONOMOUS_SPEECH_COOLDOWN_MS) {
+					return false;
+				}
+
+				const pendingActions = await transaction.get<QueuedCompanionAction[]>("pending-actions") ?? [];
+				if (pendingActions.some((item) => item.expiresAt > now)) {
 					return false;
 				}
 
