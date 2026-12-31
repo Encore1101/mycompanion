@@ -874,20 +874,21 @@ async function handleAutonomousThought(request: Request, env: Env): Promise<Resp
 
 		const firstBrace = modelText.indexOf("{");
 		const lastBrace = modelText.lastIndexOf("}");
-		if (firstBrace < 0 || lastBrace <= firstBrace) {
-			console.warn("Kuroha's autonomous reply was not valid JSON.");
-			return jsonResponse({ spoke: false });
-		}
-
 		let decision: { reply?: unknown; action?: unknown };
-		try {
-			decision = JSON.parse(modelText.slice(firstBrace, lastBrace + 1)) as {
-				reply?: unknown;
-				action?: unknown;
-			};
-		} catch {
-			console.warn("Kuroha's autonomous reply could not be parsed.");
-			return jsonResponse({ spoke: false });
+
+		if (firstBrace >= 0 && lastBrace > firstBrace) {
+			try {
+				decision = JSON.parse(modelText.slice(firstBrace, lastBrace + 1)) as {
+					reply?: unknown;
+					action?: unknown;
+				};
+			} catch {
+				// Preserve normal conversation even if the model misses the JSON format.
+				decision = { reply: modelText, action: null };
+			}
+		} else {
+			// Plain-text replies remain valid speech; they simply cannot trigger an action.
+			decision = { reply: modelText, action: null };
 		}
 
 		if (typeof decision.reply !== "string" || !decision.reply.trim()) {
