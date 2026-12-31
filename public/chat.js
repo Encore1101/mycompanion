@@ -202,7 +202,8 @@ async function captureFrameForKuroha() {
   try {
     const sourceWidth = screenPreview.videoWidth;
     const sourceHeight = screenPreview.videoHeight;
-    const maxWidth = 1024;
+    // Keep more detail in small characters, clothing and accessories.
+    const maxWidth = 1600;
     const scale = Math.min(1, maxWidth / sourceWidth);
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round(sourceWidth * scale));
@@ -214,7 +215,7 @@ async function captureFrameForKuroha() {
     }
     context.drawImage(screenPreview, 0, 0, canvas.width, canvas.height);
 
-    const image = canvas.toDataURL("image/jpeg", 0.68);
+    const image = canvas.toDataURL("image/jpeg", 0.84);
     const capturedAt = Date.now();
 
     const response = await fetch("/api/vision/frame", {
