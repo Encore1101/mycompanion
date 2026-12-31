@@ -563,9 +563,9 @@ function extractVisionText(value: unknown, depth = 0, visited = new Set<object>(
 		const found = extractVisionText(record[key], depth + 1, visited);
 		if (found) return found;
 	}
-	for (const [key, nested] of Object.entries(record)) {
-		if (["metrics", "points", "objects", "reasoning"].includes(key)) continue;
-		const found = extractVisionText(nested, depth + 1, visited);
+	const wrapperKeys = ["data", "result", "output", "outputs", "generation", "generations", "choices", "message"];
+	for (const key of wrapperKeys) {
+		const found = extractVisionText(record[key], depth + 1, visited);
 		if (found) return found;
 	}
 	return null;
