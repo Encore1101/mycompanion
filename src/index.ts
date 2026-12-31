@@ -291,7 +291,7 @@ function describePlatformLocation(x: number, z: number): string {
 
 function answerLocationQuestion(userMessage: string, snapshot: GameVisionSnapshot | null): string | null {
 	const normalized = userMessage.toLowerCase();
-	const asksWhere = /\\b(where(?:\\s+exactly)?\\s+are\\s+you|where\\s+are\\s+you\\s+at|whereabouts\\s+are\\s+you|what\\s+part\\s+of\\s+the\\s+(?:platform|area)\\s+are\\s+you|what\\s+side\\s+are\\s+you\\s+on)\\b/.test(normalized);
+	const asksWhere = /\b(where(?:\s+exactly)?\s+are\s+you|where\s+are\s+you\s+at|whereabouts\s+are\s+you|what\s+part\s+of\s+the\s+(?:platform|area)\s+are\s+you|what\s+side\s+are\s+you\s+on)\b/.test(normalized);
 	if (!asksWhere) return null;
 
 	if (!snapshot) {
