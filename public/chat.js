@@ -238,14 +238,33 @@ async function captureFrameForKuroha() {
       return;
     }
     if (!response.ok || result.ok !== true || typeof result.caption !== "string") {
-      const debugFields = result.debug && typeof result.debug === "object"
-        ? [
-            ...(Array.isArray(result.debug.outputKeys) ? result.debug.outputKeys : []),
-            ...(Array.isArray(result.debug.nestedKeys) ? result.debug.nestedKeys : []),
-          ]
-        : [];
-      const diagnostic = debugFields.length > 0
-        ? ` (Model fields: ${debugFields.join(", ")})`
+      const debug = result.debug && typeof result.debug === "object"
+        ? result.debug
+        : null;
+      const debugFields = debug && Array.isArray(debug.outputKeys)
+        ? debug.outputKeys.join(", ")
+        : "";
+      const fieldTypes = debug && debug.fieldTypes && typeof debug.fieldTypes === "object"
+        ? Object.entries(debug.fieldTypes).map(([key, value]) => `${key}=${value}`).join(", ")
+        : "";
+      const outputType = debug && typeof debug.outputType === "string"
+        ? debug.outputType
+        : "";
+      const finishReason = debug && typeof debug.finishReason === "string"
+        ? debug.finishReason
+        : "";
+      const outputTokens = debug && typeof debug.outputTokens === "number"
+        ? String(debug.outputTokens)
+        : "";
+      const diagnostics = [
+        outputType ? `type: ${outputType}` : "",
+        debugFields ? `fields: ${debugFields}` : "",
+        fieldTypes ? `field types: ${fieldTypes}` : "",
+        finishReason ? `finish: ${finishReason}` : "",
+        outputTokens ? `output tokens: ${outputTokens}` : "",
+      ].filter(Boolean);
+      const diagnostic = diagnostics.length > 0
+        ? ` (Model output — ${diagnostics.join("; ")})`
         : "";
       throw new Error(
         (typeof result.error === "string"
