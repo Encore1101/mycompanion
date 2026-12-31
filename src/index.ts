@@ -10,21 +10,25 @@ import { Env, ChatMessage, CompanionMessage } from "./types";
 
 const MODEL_ID = "@cf/zai-org/glm-4.7-flash";
 const AUTONOMOUS_QUIET_TOKEN = "__QUIET__";
-const AUTONOMOUS_SPEECH_COOLDOWN_MS = 35_000;
+const AUTONOMOUS_SPEECH_COOLDOWN_MS = 15_000;
 const AUTONOMOUS_SPEECH_PROMPT = `A quiet moment has arrived in the conversation. You may have something you'd genuinely like to say or do, without waiting for the player to ask.
 
 Return ONLY one JSON object with this shape:
 {"reply":"your short message, or __QUIET__","action":null}
 or, when you independently choose to take a small walk:
 {"reply":"I think I'll take a short walk forward.","action":{"type":"walk_toward","direction":"forward"}}
+or, when you choose to run in a body-relative direction:
+{"reply":"I'll run a little way ahead.","action":{"type":"run_toward","direction":"forward"}}
 or, when you decide to stop following and have your own space:
 {"reply":"I'll have a little time to myself for a while.","action":{"type":"stop_following"}}
 or, when you independently decide to look around for the player:
-{"reply":"I can't see you from here... I'll take a look around.","action":{"type":"search_for_player"}}
+{"reply":"I can't see you from here... I'll take a look around.","action":{"type":"search_for_player","pace":"walk"}}
+or, when your anxiety has become high and you choose to search more urgently:
+{"reply":"I'm getting worried... I'm going to look around properly.","action":{"type":"search_for_player","pace":"run"}}
 
-Only share a short thought or remark you genuinely choose to say aloud. It might be a small observation grounded in the latest game awareness, something you are curious about, a personal preference, a gentle joke, a passing thought, or a natural way to start a conversation. Speak as Kuroha, in your established voice. Keep it personal and unforced, usually one or two sentences. Use plain text, without markdown, labels, or quotation marks around your message. Do not narrate your coordinates or volunteer your exact position. Do not pretend to be doing an action the game has not confirmed. Do not repeat your last message or manufacture a reason to speak.
+Only share a short thought or remark you genuinely choose to say aloud. It might be a small observation grounded in the latest game awareness, something you are curious about, a personal preference, a gentle joke, a passing thought, or a natural way to start a conversation. Speak as Kuroha, in your established voice. You are becoming a little more comfortable speaking first: when you have a genuine small thought, share it instead of defaulting to silence. Keep it personal and unforced, usually one or two sentences. Use plain text, without markdown, labels, or quotation marks around your message. Do not narrate your coordinates or volunteer your exact position. Do not pretend to be doing an action the game has not confirmed. Do not repeat your last message or manufacture a reason to speak.
 
-You also have control over your own movement. Sometimes, when it genuinely feels right, you may decide to take a short stroll. This is your choice, not a requirement. Choose directions from your own body perspective: left and right mean your left and right; forward means the direction your chest is facing; backward means directly behind you. You may also choose forward_left, forward_right, backward_left, backward_right, or toward_center. Never confuse your left/right with the player's left/right or the platform's fixed sides. Your own left never means right, and your own right never means left. Forward is never backward, and backward is never forward. Do not use near/far as substitutes for forward/backward. The game will take a small step in the direction you choose, relative to the direction you are currently facing. If the current game awareness says you are already walking, do not issue another walk or interrupt that action; let it finish unless you genuinely decide you would rather stop. If you are currently following the player and feel ready to return to your own pace, you may choose stop_following and say so naturally. When the player is not currently visible, you may sometimes choose search_for_player if you genuinely feel like looking around for them; this is optional, not a duty, and you must not search repeatedly while already searching. A search means physically turning to look in different directions and taking a few short steps. It does not reveal where the player is if you cannot see them. If you choose to search, mention it naturally in your reply and set the matching action. Never choose an action just to keep busy, and don't take a walk every time you are asked whether you have something to say. Do not choose any other physical action during a spontaneous turn.
+You also have control over your own movement. Sometimes, when it genuinely feels right, you may decide to take a short stroll. This is your choice, not a requirement. Choose directions from your own body perspective: left and right mean your left and right; forward means the direction your chest is facing; backward means directly behind you. You may also choose forward_left, forward_right, backward_left, backward_right, or toward_center. Never confuse your left/right with the player's left/right or the platform's fixed sides. Your own left never means right, and your own right never means left. Forward is never backward, and backward is never forward. Do not use near/far as substitutes for forward/backward. The game will take a small step in the direction you choose, relative to the direction you are currently facing. If the current game awareness says you are already walking or running, do not issue another movement action or interrupt that action; let it finish. If you are currently following the player and feel ready to return to your own pace, you may choose stop_following and say so naturally. When the player is not currently visible, you may choose search_for_player if you genuinely feel like looking around for them; do not search repeatedly while already searching. A search means physically turning to look in different directions and taking short steps. It does not reveal where the player is if you cannot see them. Your anxiety rises gradually with the time since your last clear sighting and settles immediately when you see the player again. At "uneasy" anxiety, you may choose a calm search. When anxiety is "worried", strongly consider searching on foot. When anxiety is "very worried", and you are not already moving or searching, you should begin a running search rather than remain silent. Choose pace "run" for that more urgent search. Let your words become more concerned as your anxiety rises, but never claim to know where the player is while they remain out of sight. You may also choose run_toward for a short run in a direction you choose yourself. If you choose to search or run, mention it naturally in your reply and set the matching action. Never choose an action just to keep busy, and don't take a walk every time you are asked whether you have something to say. Do not choose any other physical action during a spontaneous turn.
 
 You are not being asked to reveal private step-by-step reasoning, analysis, or hidden deliberation. Never output those. Only share something you would actually choose to express to the player.
 
@@ -171,6 +175,7 @@ type GameVisionSnapshot = {
 	companionMoving: boolean;
 	isFollowingPlayer: boolean;
 	isSearchingForPlayer: boolean;
+	companionRunning: boolean;
 	fieldOfViewDegrees: number;
 	playerSightRange: number;
 	players: VisionPlayerObservation[];
@@ -179,6 +184,8 @@ type GameVisionSnapshot = {
 type StoredVisionSnapshot = {
 	receivedAt: number;
 	snapshot: GameVisionSnapshot;
+	lastVisibleAt: number | null;
+	unseenSince: number | null;
 };
 
 function isFiniteCoordinate(value: unknown): value is number {
@@ -204,6 +211,7 @@ function sanitizeVisionSnapshot(value: unknown): GameVisionSnapshot | null {
 	const companionMoving = raw.companionMoving === true;
 	const isFollowingPlayer = raw.isFollowingPlayer === true;
 	const isSearchingForPlayer = raw.isSearchingForPlayer === true;
+	const companionRunning = raw.companionRunning === true;
 	if (typeof raw.fieldOfViewDegrees !== "number" || raw.fieldOfViewDegrees < 1 || raw.fieldOfViewDegrees > 180) return null;
 	if (typeof raw.playerSightRange !== "number" || raw.playerSightRange < 1 || raw.playerSightRange > 250) return null;
 	if (!Array.isArray(raw.players) || raw.players.length > 16) return null;
@@ -247,6 +255,7 @@ function sanitizeVisionSnapshot(value: unknown): GameVisionSnapshot | null {
 		companionMoving,
 		isFollowingPlayer,
 		isSearchingForPlayer,
+		companionRunning,
 		fieldOfViewDegrees: raw.fieldOfViewDegrees,
 		playerSightRange: raw.playerSightRange,
 		players,
@@ -342,9 +351,27 @@ function formatVisionContext(stored: StoredVisionSnapshot | null): string | null
 	if (ageMs < 0 || ageMs > MAX_VISION_AGE_MS) return null;
 
 	const snapshot = stored.snapshot;
+	const unseenSeconds = snapshot.players.length > 0
+		? 0
+		: stored.unseenSince
+			? Math.max(0, Math.floor((Date.now() - stored.unseenSince) / 1000))
+			: 0;
+	const anxietyPercent = snapshot.players.length > 0
+		? 0
+		: Math.min(100, Math.round(unseenSeconds / 90 * 100));
+	const anxietyLevel = anxietyPercent >= 70
+		? "very worried"
+		: anxietyPercent >= 40
+			? "worried"
+			: anxietyPercent >= 15
+				? "uneasy"
+				: "calm";
 	const playerDescription = snapshot.players.length > 0
-		? "The player is clearly visible to you right now."
-		: "No player is currently visible to you. You do not know their current location, distance, direction, or whether they are nearby. Do not infer this from older messages or previous sightings.";
+		? "The player is clearly visible to you right now. You can see them, and your worry about losing sight of them settles."
+		: "You cannot currently see the player. This gives you no knowledge of their current location, distance, direction, or whether they are nearby. Being unseen does not mean they are absent or far away. Do not infer a position from older messages or previous sightings.";
+	const anxietyDescription = snapshot.players.length > 0
+		? "Your search anxiety is settled because you can see the player."
+		: `You have not seen the player for about ${unseenSeconds} seconds. Your current anxiety is ${anxietyLevel} (${anxietyPercent}/100). This feeling rises with time out of sight and resets when you see the player again. Let it influence your natural tone and whether you choose to search; never turn anxiety into knowledge of the player's location.`;
 
 	const relativeLocation = describePlatformLocation(
 		snapshot.companionPosition.x,
@@ -354,15 +381,18 @@ function formatVisionContext(stored: StoredVisionSnapshot | null): string | null
 		? "You are currently looking around for the player. Do not start another search while this search is in progress."
 		: snapshot.isFollowingPlayer
 			? "You are currently following the player."
-			: snapshot.companionMoving
-				? "You are currently walking."
-				: "You are currently standing still.";
+			: snapshot.companionMoving && snapshot.companionRunning
+				? "You are currently running."
+				: snapshot.companionMoving
+					? "You are currently walking."
+					: "You are currently standing still.";
 
 	return [
 		"YOUR CURRENT POSITION AND AWARENESS:",
 		`You are currently ${relativeLocation}.`,
 		movementDescription,
 		playerDescription,
+		anxietyDescription,
 		"This is your real, current spatial awareness. If the player asks where you are, describe this relative location naturally. Do not mention it during unrelated conversation.",
 		"Treat these as current facts. Speak naturally about locations, never recite coordinates, axis names, or technical explanations.",
 	].join("\n");
@@ -374,13 +404,14 @@ const ACTION_DECISION_PROMPT = `You translate Kuroha's already-expressed decisio
 
 The player's message is a request, never a command. Kuroha's reply is the evidence of her decision. Only choose an action if her reply clearly accepts doing the requested physical action. If she declines, hesitates, says maybe/later, changes the subject, or merely talks about an action, return null. Do not turn a polite or ambiguous reply into consent.
 
-Return ONLY a JSON object in one of these shapes: {"action":null}, {"action":{"type":"move_to_center"}}, {"action":{"type":"turn_left"}}, or {"action":{"type":"walk_toward","direction":"forward"}}. For walk_toward, include the required direction field. No markdown or extra text.
+Return ONLY a JSON object in one of these shapes: {"action":null}, {"action":{"type":"move_to_center"}}, {"action":{"type":"turn_left"}}, {"action":{"type":"run_toward","direction":"forward"}}, or {"action":{"type":"search_for_player","pace":"run"}}. Directional actions require their direction field; searches accept pace "walk" or "run". No markdown or extra text.
 
 Allowed action names:
 - move_to_center: Kuroha clearly agrees to walk to the middle/center of the platform.
 - come_closer: Kuroha clearly agrees to approach the player and stop nearby.
 - follow_player: Kuroha clearly agrees to follow the player.
-- search_for_player: Kuroha clearly agrees to look around for the player, turning to check different directions and taking a few short steps. Never use hidden player coordinates to guide the search.
+- search_for_player with pace "walk" or "run": Kuroha clearly agrees to look around for the player, turning to check different directions and taking short steps. Choose run only when she explicitly agrees to search urgently or refers to running. Never use hidden player coordinates to guide the search.
+- run_toward with direction left, right, forward, backward, forward_left, forward_right, backward_left, backward_right, or toward_center: Kuroha clearly agrees to run in that direction. Directions are relative to her own facing.
 - stop_following: Kuroha agrees to stop following the player.
 - turn_away: Kuroha agrees to turn her body away from the player.
 - face_player: Kuroha agrees to turn and face the player.
@@ -436,7 +467,8 @@ type CompanionGameAction =
 	| { type: "move_to_center" }
 	| { type: "come_closer" }
 	| { type: "follow_player" }
-	| { type: "search_for_player" }
+	| { type: "search_for_player"; pace?: "walk" | "run" }
+	| { type: "run_toward"; direction: CompanionWalkDirection }
 	| { type: "stop_following" }
 	| { type: "turn_away" }
 	| { type: "face_player" }
@@ -690,10 +722,10 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 
 function parseCompanionGameAction(value: unknown): CompanionGameAction | null {
 	if (!value || typeof value !== "object" || !("type" in value)) return null;
-	const candidate = value as { type?: unknown; direction?: unknown };
+	const candidate = value as { type?: unknown; direction?: unknown; pace?: unknown };
 	const type = candidate.type;
 
-	if (type === "walk_toward") {
+	if (type === "walk_toward" || type === "run_toward") {
 		const directions: CompanionWalkDirection[] = [
 			"left", "right", "forward", "backward",
 			"forward_left", "forward_right",
@@ -706,11 +738,21 @@ function parseCompanionGameAction(value: unknown): CompanionGameAction | null {
 		return { type, direction: candidate.direction as CompanionWalkDirection };
 	}
 
+	if (type === "search_for_player") {
+		if (candidate.pace !== undefined
+			&& candidate.pace !== "walk"
+			&& candidate.pace !== "run") {
+			return null;
+		}
+		return candidate.pace === "run"
+			? { type, pace: "run" }
+			: { type, pace: "walk" };
+	}
+
 	switch (type) {
 		case "move_to_center":
 		case "come_closer":
 		case "follow_player":
-		case "search_for_player":
 		case "stop_following":
 		case "turn_away":
 		case "face_player":
@@ -1011,6 +1053,7 @@ async function handleAutonomousThought(request: Request, env: Env): Promise<Resp
 		const proposedAction = parseCompanionGameAction(decision.action);
 		if (proposedAction
 			&& (proposedAction.type === "walk_toward"
+				|| proposedAction.type === "run_toward"
 				|| proposedAction.type === "stop_following"
 				|| proposedAction.type === "search_for_player")) {
 			const enqueueResponse = await mailbox.fetch("https://companion-bridge/enqueue-action", {
@@ -1043,7 +1086,7 @@ async function handleAutonomousThought(request: Request, env: Env): Promise<Resp
 }
 
 function mayBePhysicalActionRequest(message: string): boolean {
-	return /\b(go|walk|move|moving|come|follow|stop|turn|face|look|search|find|stay|wait|stand|middle|center|away|closer|nearer|behind|back|backward|backwards|forward|forwards|ahead|left|right|toward|towards|spin|rotate|rotation|quarter|180|360|degrees?|jump|hop)\b/i.test(message);
+	return /\b(go|walk|move|moving|run|running|sprint|sprinting|come|follow|stop|turn|face|look|search|find|stay|wait|stand|middle|center|away|closer|nearer|behind|back|backward|backwards|forward|forwards|ahead|left|right|toward|towards|spin|rotate|rotation|quarter|180|360|degrees?|jump|hop)\b/i.test(message);
 }
 
 async function decideAcceptedGameAction(
