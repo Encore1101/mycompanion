@@ -176,6 +176,11 @@ type GameVisionSnapshot = {
 	timestamp: number;
 	companionPosition: VisionVector;
 	facingDirection: VisionVector;
+	platformLocalPosition?: VisionVector | null;
+	platformSize?: { x: number; z: number } | null;
+	movementState?: "idle" | "moving" | "reached" | "failed" | "stopped";
+	movementGoal?: string | null;
+	movementFinishedAt?: number | null;
 	companionMoving: boolean;
 	isFollowingPlayer: boolean;
 	isSearchingForPlayer: boolean;
@@ -223,6 +228,36 @@ function sanitizeVisionSnapshot(value: unknown): GameVisionSnapshot | null {
 	if (!companionPosition || !facingDirection) return null;
 	if (typeof raw.timestamp !== "number" || !Number.isFinite(raw.timestamp)) return null;
 	const companionMoving = raw.companionMoving === true;
+	const platformLocalPosition = readVisionVector(raw.platformLocalPosition);
+	const rawPlatformSize = raw.platformSize && typeof raw.platformSize === "object"
+		? raw.platformSize as Record<string, unknown>
+		: null;
+	const platformSize = rawPlatformSize
+		&& typeof rawPlatformSize.x === "number"
+		&& Number.isFinite(rawPlatformSize.x)
+		&& rawPlatformSize.x >= 100
+		&& rawPlatformSize.x <= 10000
+		&& typeof rawPlatformSize.z === "number"
+		&& Number.isFinite(rawPlatformSize.z)
+		&& rawPlatformSize.z >= 100
+		&& rawPlatformSize.z <= 10000
+		? { x: rawPlatformSize.x, z: rawPlatformSize.z }
+		: null;
+	const rawMovementState = raw.movementState;
+	const movementState = rawMovementState === "idle"
+		|| rawMovementState === "moving"
+		|| rawMovementState === "reached"
+		|| rawMovementState === "failed"
+		|| rawMovementState === "stopped"
+		? rawMovementState
+		: companionMoving ? "moving" : "idle";
+	const movementGoal = typeof raw.movementGoal === "string"
+		? raw.movementGoal.slice(0, 80)
+		: null;
+	const movementFinishedAt = typeof raw.movementFinishedAt === "number"
+		&& Number.isFinite(raw.movementFinishedAt)
+		? raw.movementFinishedAt
+		: null;
 	const isFollowingPlayer = raw.isFollowingPlayer === true;
 	const isSearchingForPlayer = raw.isSearchingForPlayer === true;
 	const companionRunning = raw.companionRunning === true;
@@ -266,6 +301,11 @@ function sanitizeVisionSnapshot(value: unknown): GameVisionSnapshot | null {
 		timestamp: raw.timestamp,
 		companionPosition,
 		facingDirection,
+		platformLocalPosition,
+		platformSize,
+		movementState,
+		movementGoal,
+		movementFinishedAt,
 		companionMoving,
 		isFollowingPlayer,
 		isSearchingForPlayer,
