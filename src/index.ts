@@ -959,7 +959,7 @@ async function handleAutonomousThought(request: Request, env: Env): Promise<Resp
 }
 
 function mayBePhysicalActionRequest(message: string): boolean {
-	return /\b(go|walk|move|come|follow|stop|turn|face|look|stay|wait|stand|middle|center|away|closer|nearer|behind|around)\b/i.test(message);
+	return /\b(go|walk|move|moving|come|follow|stop|turn|face|look|stay|wait|stand|middle|center|away|closer|nearer|behind|around|step|stroll|wander|approach|join|left|right|near|far|toward|towards)\b/i.test(message);
 }
 
 async function decideAcceptedGameAction(
