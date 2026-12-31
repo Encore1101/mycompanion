@@ -80,7 +80,6 @@ async function refreshGameAwareness() {
 
     if (response.status === 401) {
       stopGameAwarenessPolling();
-      stopGameAwarenessPolling();
       accessPassphrase = "";
       conversationContext = [];
       companionPanel.hidden = true;
@@ -260,6 +259,7 @@ async function sendMessage(event) {
     const result = await response.json().catch(() => ({}));
 
     if (response.status === 401) {
+      stopGameAwarenessPolling();
       accessPassphrase = "";
       conversationContext = [];
       companionPanel.hidden = true;
