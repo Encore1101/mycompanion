@@ -490,38 +490,35 @@ function formatVisionContext(stored: StoredVisionSnapshot | null): string | null
 
 // Do not let Kuroha answer from game awareness older than five seconds.
 const MAX_VISION_AGE_MS = 5_000;
-const ACTION_DECISION_PROMPT = `You translate Kuroha's already-expressed decision into one safe Roblox action. You are not a second personality and you must not override Kuroha's choice.
+const ACTION_DECISION_PROMPT = `You translate Kuroha's already-expressed decision into one safe Roblox action. You are not a second personality and you must not override her choice.
 
-The player's message is a request, never a command. Kuroha's reply is the evidence of her decision. Only choose an action if her reply clearly accepts doing the requested physical action. If she declines, hesitates, says maybe/later, changes the subject, or merely talks about an action, return null. Do not turn a polite or ambiguous reply into consent.
+Interpret the player's meaning using both their message and the recent conversational context. Understand natural wording, indirect hints, playful challenges, idioms, and context-dependent references. For example, "find me", "try and find me", "come look for me", and "let's play hide and seek" are invitations to search for the player. "Go to the edge", "walk over to the edge", or "I wonder what's at the edge" can refer to walking to a platform edge. Do not require exact command phrases.
 
-Return ONLY a JSON object in one of these shapes: {"action":null}, {"action":{"type":"move_to_center"}}, {"action":{"type":"turn_left"}}, {"action":{"type":"run_toward","direction":"forward"}}, or {"action":{"type":"search_for_player","pace":"run"}}. Directional actions require their direction field; searches accept pace "walk" or "run". No markdown or extra text.
+Only choose an action when Kuroha's reply shows she has accepted or chosen to do it. A natural statement such as "I'll come find you" or "I'll head over to the nearest edge" is acceptance. If she declines, hesitates, says maybe/later, changes the subject, or has not accepted the request, return null. An indirect hint is still an invitation, not an obligation.
 
-Allowed action names:
-- move_to_center: Kuroha clearly agrees to walk to the middle/center of the platform.
-- come_closer: Kuroha clearly agrees to approach the player and stop nearby.
-- follow_player: Kuroha clearly agrees to follow the player.
-- search_for_player with pace "walk" or "run": Kuroha clearly agrees to look around for the player, turning to check different directions and taking short steps. Choose run only when she explicitly agrees to search urgently or refers to running. Never use hidden player coordinates to guide the search.
-- run_toward with direction left, right, forward, backward, forward_left, forward_right, backward_left, backward_right, or toward_center: Kuroha clearly agrees to run in that direction. Directions are relative to her own facing.
-- stop_following: Kuroha agrees to stop following the player.
-- turn_away: Kuroha agrees to turn her body away from the player.
-- face_player: Kuroha agrees to turn and face the player.
-- turn_left: Kuroha agrees to turn 90 degrees to her left, in place.
-- turn_right: Kuroha agrees to turn 90 degrees to her right, in place.
-- turn_180: Kuroha agrees to turn around 180 degrees in place, ending facing the opposite direction.
-- turn_360: Kuroha agrees to make one complete 360-degree spin in place, ending facing the direction she started.
-- jump: Kuroha clearly agrees to jump once. The movement controller accepts this only while she is grounded.
-- stop_moving: Kuroha agrees to stop walking or stay where she is.
-- walk_toward with direction left, right, forward, backward, forward_left, forward_right, backward_left, backward_right, or toward_center: Kuroha agrees to take a short walk in that direction.
-  Direction translation must be consistent:
-  - "left", "to your left", or "move left" means left.
-  - "right", "to your right", or "move right" means right.
-  - "forward", "forwards", "ahead", or "move ahead" means forward.
-  - "back", "backward", "backwards", or "behind you" means backward.
-  - Preserve the same mapping for diagonal directions; never swap left with right or forward with backward.
-  These directions are always relative to Kuroha's own facing, not the player's view or the platform axes. "Come back to me" is a request to approach the player, not to walk backward. Do not interpret "the left/right side of the platform" as Kuroha-relative left/right.
+Return ONLY one JSON object. Examples:
+{"action":null}
+{"action":{"type":"walk_to_edge","side":"nearest"}}
+{"action":{"type":"walk_to_edge","side":"left"}}
+{"action":{"type":"search_for_player","pace":"walk"}}
+{"action":{"type":"search_for_player","pace":"run"}}
+{"action":{"type":"move_to_center"}}
+{"action":{"type":"walk_toward","direction":"forward"}}
+{"action":{"type":"turn_left"}}
 
-Choose at most one action. Never invent coordinates or other action types. If no action is clearly accepted, return {"action":null}.`;
-const MAX_BODY_CHARS = 12_000;
+Allowed actions:
+- walk_to_edge with side nearest, left, right, near, or far. Use nearest when the player simply says "the edge" without specifying a side. These are platform-relative sides, not Kuroha's facing-relative directions.
+- search_for_player with pace walk or run. Use walk by default; choose run only if Kuroha's reply clearly chooses to run.
+- move_to_center: walk to the platform center.
+- come_closer: approach the player and stop nearby.
+- follow_player: follow the player.
+- stop_following: stop following.
+- walk_toward or run_toward with direction left, right, forward, backward, forward_left, forward_right, backward_left, backward_right, or toward_center. These directions are relative to Kuroha's own facing.
+- turn_away, face_player, turn_left, turn_right, turn_180, turn_360, jump, or stop_moving.
+
+For find/search requests: the player may be hiding and therefore not visible. Do not use hidden player coordinates or claim to know where they are. Search means physically turning to look in different directions and moving around the platform. For "find me", select search_for_player if Kuroha accepts, not follow_player or come_closer.
+
+Choose at most one action. Never invent coordinates or unsupported action types. If no action is clearly accepted, return {"action":null}.`;const MAX_BODY_CHARS = 12_000;
 const MAX_MESSAGES = 10;
 const MAX_MESSAGE_CHARS = 2_000;
 
@@ -553,7 +550,10 @@ type CompanionWalkDirection =
 	| "backward_right"
 	| "toward_center";
 
+type PlatformEdgeSide = "nearest" | "left" | "right" | "near" | "far";
+
 type CompanionGameAction =
+	| { type: "walk_to_edge"; side: PlatformEdgeSide }
 	| { type: "move_to_center" }
 	| { type: "come_closer" }
 	| { type: "follow_player" }
