@@ -35,6 +35,7 @@ let searchObservationTimer = null;
 let isSearchObservationsRefreshing = false;
 let autonomousSpeechTimer = null;
 let isAutonomousSpeechProcessing = false;
+let pendingManualSubmission = false;
 
 function focusComposerOnDesktop() {
   // Avoid popping up the software keyboard when a phone unlocks or sends.
@@ -240,6 +241,17 @@ async function requestAutonomousSpeech() {
     console.warn("Kuroha's autonomous conversation check failed:", error);
   } finally {
     isAutonomousSpeechProcessing = false;
+
+    if (pendingManualSubmission) {
+      pendingManualSubmission = false;
+      if (accessPassphrase && !companionPanel.hidden && isGameRunning && messageInput.value.trim()) {
+        // Preserve the player's message and send it with Kuroha's latest turn
+        // already incorporated into the short conversation context.
+        messageForm.requestSubmit();
+        return;
+      }
+    }
+
     scheduleAutonomousSpeech();
   }
 }
@@ -456,7 +468,16 @@ function setThinking(isThinking) {
 async function sendMessage(event) {
   event.preventDefault();
   const text = messageInput.value.trim();
-  if (!text || isProcessing || isAutonomousSpeechProcessing || !accessPassphrase || !isGameRunning) return;
+  if (!text || isProcessing || !accessPassphrase || !isGameRunning) return;
+
+  if (isAutonomousSpeechProcessing) {
+    // Do not silently drop a manual message just because Kuroha is finishing
+    // an autonomous turn. Keep the text in the composer and send it next.
+    pendingManualSubmission = true;
+    stopAutonomousSpeech();
+    setStatus(thinkingStatus, "One moment — Kuroha is finishing her thought.");
+    return;
+  }
 
   isProcessing = true;
   sendButton.disabled = true;
