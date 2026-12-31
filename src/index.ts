@@ -1919,14 +1919,11 @@ async function handleAutonomousThought(request: Request, env: Env): Promise<Resp
 	}
 }
 
-function mayBePhysicalActionRequest(message: string): boolean {
-	return /\b(go|walk|move|moving|run|running|sprint|sprinting|come|follow|stop|turn|face|look|search|find|find me|try and find me|try to find me|hide and seek|stay|wait|stand|middle|center|edge|platform|away|closer|nearer|behind|back|backward|backwards|forward|forwards|ahead|left|right|toward|towards|spin|rotate|rotation|quarter|180|360|degrees?|jump|hop)\b/i.test(message);
-}
-
 async function decideAcceptedGameAction(
 	userMessage: string,
 	kurohaReply: string,
 	env: Env,
+	recentContext: CompanionMessage[],
 ): Promise<CompanionGameAction | null> {
 	try {
 		const result = await env.AI.run<typeof MODEL_ID>(MODEL_ID, {
@@ -1935,6 +1932,7 @@ async function decideAcceptedGameAction(
 				{
 					role: "user",
 					content: JSON.stringify({
+						recent_context: recentContext.slice(-8),
 						player_request: userMessage,
 						kuroha_decision: kurohaReply,
 					}),
@@ -2114,30 +2112,31 @@ async function handleCompanionRequest(request: Request, env: Env, persistMemorie
 
 		let queuedAction: CompanionGameAction | null = null;
 		let finalReply = reply.trim();
-		if (mayBePhysicalActionRequest(latestUserMessage.content)) {
-			const acceptedAction = await decideAcceptedGameAction(
-				latestUserMessage.content,
-				finalReply,
-				env,
-			);
+		// Check every turn against recent context so indirect hints and short
+		// follow-ups are understood even when they contain no action keyword.
+		const acceptedAction = await decideAcceptedGameAction(
+			latestUserMessage.content,
+			finalReply,
+			env,
+			conversationHistory,
+		);
 
-			if (acceptedAction) {
-				const actionMailboxId = env.COMPANION_BRIDGE.idFromName("kuroha-main");
-				const actionMailbox = env.COMPANION_BRIDGE.get(actionMailboxId);
-				const enqueueResponse = await actionMailbox.fetch("https://companion-bridge/enqueue-action", {
-					method: "POST",
-					headers: { "content-type": "application/json" },
-					body: JSON.stringify({ action: acceptedAction }),
-				});
-				if (enqueueResponse.ok) {
-					const enqueueResult = await enqueueResponse.json() as { queued?: boolean };
-					if (enqueueResult.queued === true) {
-						queuedAction = acceptedAction;
-					}
+		if (acceptedAction) {
+			const actionMailboxId = env.COMPANION_BRIDGE.idFromName("kuroha-main");
+			const actionMailbox = env.COMPANION_BRIDGE.get(actionMailboxId);
+			const enqueueResponse = await actionMailbox.fetch("https://companion-bridge/enqueue-action", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ action: acceptedAction }),
+			});
+			if (enqueueResponse.ok) {
+				const enqueueResult = await enqueueResponse.json() as { queued?: boolean };
+				if (enqueueResult.queued === true) {
+					queuedAction = acceptedAction;
 				}
-				if (!queuedAction) {
-					finalReply = "I'd like to, but I can't start moving just now. Give me a moment?";
-				}
+			}
+			if (!queuedAction) {
+				finalReply = "I'd like to, but I can't start moving just now. Give me a moment?";
 			}
 		}
 
