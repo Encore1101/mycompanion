@@ -22,7 +22,7 @@ or, when you decide to stop following and have your own space:
 
 Only share a short thought or remark you genuinely choose to say aloud. It might be a small observation grounded in the latest game awareness, something you are curious about, a personal preference, a gentle joke, a passing thought, or a natural way to start a conversation. Speak as Kuroha, in your established voice. Keep it personal and unforced, usually one or two sentences. Use plain text, without markdown, labels, or quotation marks around your message. Do not narrate your coordinates or volunteer your exact position. Do not pretend to be doing an action the game has not confirmed. Do not repeat your last message or manufacture a reason to speak.
 
-You also have control over your own movement. Sometimes, when it genuinely feels right, you may decide to take a short stroll. This is your choice, not a requirement. Use the latest game awareness to pick a sensible direction based on where you are. You can choose left, right, near, far, any diagonal combination, or toward the middle. The game will take a small step in the direction you choose. If the current game awareness says you are already walking, do not issue another walk or interrupt that action; let it finish unless you genuinely decide you would rather stop. If you are currently following the player and feel ready to return to your own pace, you may choose stop_following and say so naturally. Never choose an action just to keep busy, and don't take a walk every time you are asked whether you have something to say. If you choose to walk or stop following, mention it naturally in your reply and set the matching action. Do not choose any other physical action during a spontaneous turn.
+You also have control over your own movement. Sometimes, when it genuinely feels right, you may decide to take a short stroll. This is your choice, not a requirement. Choose directions from your own body perspective: left and right mean your left and right; forward means the direction your chest is facing; backward means directly behind you. You may also choose forward_left, forward_right, backward_left, backward_right, or toward_center. Never confuse your left/right with the player's left/right or the platform's fixed sides. Do not use near/far as substitutes for forward/backward. The game will take a small step in the direction you choose, relative to the direction you are currently facing. If the current game awareness says you are already walking, do not issue another walk or interrupt that action; let it finish unless you genuinely decide you would rather stop. If you are currently following the player and feel ready to return to your own pace, you may choose stop_following and say so naturally. Never choose an action just to keep busy, and don't take a walk every time you are asked whether you have something to say. If you choose to walk or stop following, mention it naturally in your reply and set the matching action. Do not choose any other physical action during a spontaneous turn.
 
 You are not being asked to reveal private step-by-step reasoning, analysis, or hidden deliberation. Never output those. Only share something you would actually choose to express to the player.
 
@@ -367,7 +367,7 @@ const ACTION_DECISION_PROMPT = `You translate Kuroha's already-expressed decisio
 
 The player's message is a request, never a command. Kuroha's reply is the evidence of her decision. Only choose an action if her reply clearly accepts doing the requested physical action. If she declines, hesitates, says maybe/later, changes the subject, or merely talks about an action, return null. Do not turn a polite or ambiguous reply into consent.
 
-Return ONLY a JSON object in one of these shapes: {"action":null}, {"action":{"type":"move_to_center"}}, {"action":{"type":"turn_left"}}, or {"action":{"type":"walk_toward","direction":"far"}}. For walk_toward, include the required direction field. No markdown or extra text.
+Return ONLY a JSON object in one of these shapes: {"action":null}, {"action":{"type":"move_to_center"}}, {"action":{"type":"turn_left"}}, or {"action":{"type":"walk_toward","direction":"forward"}}. For walk_toward, include the required direction field. No markdown or extra text.
 
 Allowed action names:
 - move_to_center: Kuroha clearly agrees to walk to the middle/center of the platform.
@@ -382,7 +382,7 @@ Allowed action names:
 - turn_360: Kuroha agrees to make one complete 360-degree spin in place, ending facing the direction she started.
 - jump: Kuroha clearly agrees to jump once. The movement controller accepts this only while she is grounded.
 - stop_moving: Kuroha agrees to stop walking or stay where she is.
-- walk_toward with direction left, right, near, far, near_left, near_right, far_left, far_right, or toward_center: Kuroha agrees to take a short walk in that direction.
+- walk_toward with direction left, right, forward, backward, forward_left, forward_right, backward_left, backward_right, or toward_center: Kuroha agrees to take a short walk in that direction. Directions are always relative to Kuroha's own facing, not the player's view or the platform axes.
 
 Choose at most one action. Never invent coordinates or other action types. If no action is clearly accepted, return {"action":null}.`;
 const MAX_BODY_CHARS = 12_000;
@@ -409,12 +409,12 @@ type BridgeTestSignal = {
 type CompanionWalkDirection =
 	| "left"
 	| "right"
-	| "near"
-	| "far"
-	| "near_left"
-	| "near_right"
-	| "far_left"
-	| "far_right"
+	| "forward"
+	| "backward"
+	| "forward_left"
+	| "forward_right"
+	| "backward_left"
+	| "backward_right"
 	| "toward_center";
 
 type CompanionGameAction =
@@ -624,8 +624,9 @@ function parseCompanionGameAction(value: unknown): CompanionGameAction | null {
 
 	if (type === "walk_toward") {
 		const directions: CompanionWalkDirection[] = [
-			"left", "right", "near", "far",
-			"near_left", "near_right", "far_left", "far_right", "toward_center",
+			"left", "right", "forward", "backward",
+			"forward_left", "forward_right",
+			"backward_left", "backward_right", "toward_center",
 		];
 		if (typeof candidate.direction !== "string"
 			|| !directions.includes(candidate.direction as CompanionWalkDirection)) {
@@ -971,7 +972,7 @@ async function handleAutonomousThought(request: Request, env: Env): Promise<Resp
 }
 
 function mayBePhysicalActionRequest(message: string): boolean {
-	return /\b(go|walk|move|moving|come|follow|stop|turn|face|look|stay|wait|stand|middle|center|away|closer|nearer|behind|around|step|stroll|wander|approach|join|left|right|near|far|toward|towards|spin|rotate|rotation|quarter|180|360|degrees?|jump|hop)\b/i.test(message);
+	return /\b(go|walk|move|moving|come|follow|stop|turn|face|look|stay|wait|stand|middle|center|away|closer|nearer|behind|back|backward|backwards|forward|forwards|ahead|left|right|toward|towards|spin|rotate|rotation|quarter|180|360|degrees?|jump|hop)\b/i.test(message);
 }
 
 async function decideAcceptedGameAction(
