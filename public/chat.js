@@ -231,6 +231,10 @@ function describeGameAwareness(state) {
     playerState = "she's looking around";
   } else if (state.playerState === "visible") {
     playerState = "she can see you";
+  } else if (state.anxietyLevel === "very worried") {
+    playerState = "she's getting very worried";
+  } else if (state.anxietyLevel === "worried") {
+    playerState = "she's getting worried";
   } else if (state.playerState === "not-visible") {
     playerState = "she can't see you right now";
   }
