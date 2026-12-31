@@ -609,9 +609,12 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 			}
 
 			const now = Date.now();
-			const observations = await this.ctx.storage.get<QueuedSearchObservation[]>("search-observations") ?? [];
-			const fresh = observations.filter((item) => now - item.createdAt <= SEARCH_OBSERVATION_TTL_MS);
-			await this.ctx.storage.delete("search-observations");
+			const fresh = await this.ctx.storage.transaction(async (transaction) => {
+				const observations = await transaction.get<QueuedSearchObservation[]>("search-observations") ?? [];
+				const current = observations.filter((item) => now - item.createdAt <= SEARCH_OBSERVATION_TTL_MS);
+				await transaction.delete("search-observations");
+				return current;
+			});
 			return jsonResponse({ ok: true, observations: fresh });
 		}
 
