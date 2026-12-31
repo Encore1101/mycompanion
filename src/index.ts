@@ -697,9 +697,51 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 				return jsonResponse({ error: "Vision snapshot has an invalid shape." }, 400);
 			}
 
-			await this.ctx.storage.put<StoredVisionSnapshot>("latest-vision", {
-				receivedAt: Date.now(),
-				snapshot,
+			const receivedAt = Date.now();
+			await this.ctx.storage.transaction(async (transaction) => {
+				const previous = await transaction.get<StoredVisionSnapshot>("latest-vision");
+				const wasVisible = (previous?.snapshot.players.length ?? 0) > 0;
+				const isVisible = snapshot.players.length > 0;
+				let lastVisibleAt = previous?.lastVisibleAt ?? null;
+				let unseenSince = previous?.unseenSince ?? null;
+				let transitionMessage: string | null = null;
+
+				if (isVisible) {
+					if (!wasVisible) {
+						transitionMessage = "Oh, there you are! I can see you again.";
+					}
+					lastVisibleAt = receivedAt;
+					unseenSince = null;
+				} else {
+					if (wasVisible) {
+						transitionMessage = "Ah, I can't see you anymore. Where did you go?";
+					}
+					if (unseenSince === null) {
+						unseenSince = receivedAt;
+					}
+				}
+
+				await transaction.put<StoredVisionSnapshot>("latest-vision", {
+					receivedAt,
+					snapshot,
+					lastVisibleAt,
+					unseenSince,
+				});
+
+				// Visibility transitions are their own Kuroha messages. They
+				// share the existing short-lived queue with individual search glances.
+				if (transitionMessage) {
+					const queued = await transaction.get<QueuedSearchObservation[]>("search-observations") ?? [];
+					const fresh = queued.filter((item) => receivedAt - item.createdAt <= SEARCH_OBSERVATION_TTL_MS);
+					if (fresh.length < MAX_PENDING_SEARCH_OBSERVATIONS) {
+						fresh.push({
+							id: crypto.randomUUID(),
+							createdAt: receivedAt,
+							message: transitionMessage,
+						});
+						await transaction.put("search-observations", fresh);
+					}
+				}
 			});
 			return jsonResponse({ ok: true, saved: true });
 		}
@@ -713,6 +755,8 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 				ok: true,
 				vision: stored?.snapshot ?? null,
 				ageMs: stored ? Date.now() - stored.receivedAt : null,
+				lastVisibleAt: stored?.lastVisibleAt ?? null,
+				unseenSince: stored?.unseenSince ?? null,
 			});
 		}
 
@@ -856,6 +900,8 @@ async function handleGameAwarenessRequest(env: Env): Promise<Response> {
 		const result = await response.json() as {
 			vision?: GameVisionSnapshot | null;
 			ageMs?: number | null;
+			lastVisibleAt?: number | null;
+			unseenSince?: number | null;
 		};
 		if (!result.vision
 			|| typeof result.ageMs !== "number"
@@ -870,6 +916,20 @@ async function handleGameAwarenessRequest(env: Env): Promise<Response> {
 			? "not-visible"
 			: "visible";
 
+		const unseenSeconds = snapshot.players.length > 0 || !result.unseenSince
+			? 0
+			: Math.max(0, Math.floor((Date.now() - result.unseenSince) / 1000));
+		const anxietyPercent = snapshot.players.length > 0
+			? 0
+			: Math.min(100, Math.round(unseenSeconds / 90 * 100));
+		const anxietyLevel = anxietyPercent >= 70
+			? "very worried"
+			: anxietyPercent >= 40
+				? "worried"
+				: anxietyPercent >= 15
+					? "uneasy"
+					: "calm";
+
 		return jsonResponse({
 			available: true,
 			location: describePlatformLocation(
@@ -878,6 +938,8 @@ async function handleGameAwarenessRequest(env: Env): Promise<Response> {
 			),
 			playerState,
 			searching: snapshot.isSearchingForPlayer,
+			anxietyLevel,
+			anxietyPercent,
 			ageMs: result.ageMs,
 			updatedAt: Date.now() - result.ageMs,
 		});
@@ -948,6 +1010,8 @@ async function handleAutonomousThought(request: Request, env: Env): Promise<Resp
 				const visionResult = await visionResponse.json() as {
 					vision?: GameVisionSnapshot | null;
 					ageMs?: number | null;
+					lastVisibleAt?: number | null;
+					unseenSince?: number | null;
 				};
 				if (visionResult.vision
 					&& typeof visionResult.ageMs === "number"
@@ -956,6 +1020,8 @@ async function handleAutonomousThought(request: Request, env: Env): Promise<Resp
 					gameContext = formatVisionContext({
 						receivedAt: Date.now() - visionResult.ageMs,
 						snapshot: visionResult.vision,
+						lastVisibleAt: visionResult.lastVisibleAt ?? null,
+						unseenSince: visionResult.unseenSince ?? null,
 					});
 				}
 			}
@@ -1157,6 +1223,8 @@ async function handleCompanionRequest(request: Request, env: Env): Promise<Respo
 				const visionResult = await visionResponse.json() as {
 					vision?: GameVisionSnapshot | null;
 					ageMs?: number | null;
+					lastVisibleAt?: number | null;
+					unseenSince?: number | null;
 				};
 				if (visionResult.vision
 					&& typeof visionResult.ageMs === "number"
@@ -1166,6 +1234,8 @@ async function handleCompanionRequest(request: Request, env: Env): Promise<Respo
 					gameContext = formatVisionContext({
 						receivedAt: Date.now() - visionResult.ageMs,
 						snapshot: latestVision,
+						lastVisibleAt: visionResult.lastVisibleAt ?? null,
+						unseenSince: visionResult.unseenSince ?? null,
 					});
 				}
 			}
