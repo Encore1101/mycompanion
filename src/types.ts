@@ -1,23 +1,24 @@
 /**
- * Type definitions for the LLM chat application.
+ * Type definitions for the companion AI Worker.
  */
 
 export interface Env {
-	/**
-	 * Binding for the Workers AI API.
-	 */
+	/** Workers AI binding. */
 	AI: Ai;
 
-	/**
-	 * Binding for static assets.
-	 */
+	/** Static assets used by the template chat page. */
 	ASSETS: { fetch: (request: Request) => Promise<Response> };
+
+	/** Shared secret used only by the Roblox server when calling this Worker. */
+	ROBLOX_API_KEY?: string;
 }
 
-/**
- * Represents a chat message.
- */
 export interface ChatMessage {
 	role: "system" | "user" | "assistant";
+	content: string;
+}
+
+export interface CompanionMessage {
+	role: "user" | "assistant";
 	content: string;
 }
