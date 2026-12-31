@@ -9,6 +9,15 @@ import { DurableObject } from "cloudflare:workers";
 import { Env, ChatMessage, CompanionMessage } from "./types";
 
 const MODEL_ID = "@cf/zai-org/glm-4.7-flash";
+const AUTONOMOUS_QUIET_TOKEN = "__QUIET__";
+const AUTONOMOUS_SPEECH_COOLDOWN_MS = 35_000;
+const AUTONOMOUS_SPEECH_PROMPT = `A quiet moment has arrived in the conversation. You may have something you'd genuinely like to say to the player, without waiting for them to ask.
+
+Only write a short thought or remark you choose to share aloud. It might be a small observation grounded in the latest game awareness, something you are curious about, a personal preference, a gentle joke, a passing thought, or a natural way to start a conversation. Speak as Kuroha, in your established voice. Keep it personal and unforced, usually one or two sentences. Do not narrate your coordinates or volunteer your exact position. Do not pretend to be doing an action the game has not confirmed. Do not repeat your last message or manufacture a reason to speak.
+
+You are not being asked to reveal private step-by-step reasoning, analysis, or hidden deliberation. Never output those. Only share something you would actually choose to express to the player.
+
+You are allowed to remain quiet. If nothing feels worth saying right now, respond with exactly ${AUTONOMOUS_QUIET_TOKEN} and nothing else.`;
 const CHAT_SYSTEM_PROMPT =
 	"You are a helpful, friendly assistant. Provide concise and accurate responses.";
 
@@ -413,6 +422,26 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 			return jsonResponse({ ok: true, command: signal });
 		}
 
+		if (url.pathname === "/claim-initiative") {
+			if (request.method !== "POST") {
+				return jsonResponse({ error: "Method not allowed." }, 405);
+			}
+
+			const now = Date.now();
+			const claimed = await this.ctx.storage.transaction(async (transaction) => {
+				const lastClaimAt = await transaction.get<number>("last-initiative-claim-at");
+				if (typeof lastClaimAt === "number"
+					&& now - lastClaimAt < AUTONOMOUS_SPEECH_COOLDOWN_MS) {
+					return false;
+				}
+
+				await transaction.put("last-initiative-claim-at", now);
+				return true;
+			});
+
+			return jsonResponse({ ok: true, claimed });
+		}
+
 		if (url.pathname === "/publish-vision") {
 			if (request.method !== "POST") {
 				return jsonResponse({ error: "Method not allowed." }, 405);
@@ -577,6 +606,147 @@ async function handleGameAwarenessRequest(env: Env): Promise<Response> {
 	} catch (error) {
 		console.warn("Could not read the latest game awareness for the website:", error);
 		return jsonResponse({ available: false });
+	}
+}
+
+async function handleAutonomousThought(request: Request, env: Env): Promise<Response> {
+	const bodyText = await request.text();
+	if (bodyText.length > MAX_BODY_CHARS) {
+		return jsonResponse({ error: "Request body is too large." }, 413);
+	}
+
+	let body: unknown;
+	try {
+		body = JSON.parse(bodyText);
+	} catch {
+		return jsonResponse({ error: "Request body must be valid JSON." }, 400);
+	}
+
+	if (!body || typeof body !== "object" || !("messages" in body)) {
+		return jsonResponse({ error: "Expected a messages array." }, 400);
+	}
+
+	const rawMessages = (body as { messages?: unknown }).messages;
+	if (!Array.isArray(rawMessages) || rawMessages.length > MAX_MESSAGES) {
+		return jsonResponse({ error: `Messages must contain at most ${MAX_MESSAGES} entries.` }, 400);
+	}
+
+	const history: CompanionMessage[] = [];
+	for (const item of rawMessages) {
+		if (!item || typeof item !== "object") {
+			return jsonResponse({ error: "Each message must be an object." }, 400);
+		}
+		const candidate = item as { role?: unknown; content?: unknown };
+		if ((candidate.role !== "user" && candidate.role !== "assistant")
+			|| typeof candidate.content !== "string"
+			|| candidate.content.trim().length === 0
+			|| candidate.content.length > MAX_MESSAGE_CHARS) {
+			return jsonResponse({ error: "Conversation history contains an invalid message." }, 400);
+		}
+		history.push({
+			role: candidate.role,
+			content: candidate.content.trim(),
+		});
+	}
+
+	try {
+		const mailboxId = env.COMPANION_BRIDGE.idFromName("kuroha-main");
+		const mailbox = env.COMPANION_BRIDGE.get(mailboxId);
+		const claimResponse = await mailbox.fetch("https://companion-bridge/claim-initiative", {
+			method: "POST",
+		});
+		if (!claimResponse.ok) {
+			return jsonResponse({ error: "Could not check Kuroha's speaking turn." }, 502);
+		}
+		const claimResult = await claimResponse.json() as { claimed?: boolean };
+		if (claimResult.claimed !== true) {
+			return jsonResponse({ spoke: false, limited: true });
+		}
+
+		let gameContext: string | null = null;
+		try {
+			const visionResponse = await mailbox.fetch("https://companion-bridge/latest-vision");
+			if (visionResponse.ok) {
+				const visionResult = await visionResponse.json() as {
+					vision?: GameVisionSnapshot | null;
+					ageMs?: number | null;
+				};
+				if (visionResult.vision
+					&& typeof visionResult.ageMs === "number"
+					&& visionResult.ageMs >= 0
+					&& visionResult.ageMs <= MAX_VISION_AGE_MS) {
+					gameContext = formatVisionContext({
+						receivedAt: Date.now() - visionResult.ageMs,
+						snapshot: visionResult.vision,
+					});
+				}
+			}
+		} catch (visionError) {
+			console.warn("Could not read game awareness for Kuroha's spontaneous message:", visionError);
+		}
+
+		const messages: ChatMessage[] = [
+			{ role: "system", content: COMPANION_SYSTEM_PROMPT },
+			...history.slice(-8),
+		];
+		if (gameContext) {
+			messages.push({
+				role: "system",
+				content: `LATEST GAME PERCEPTION — AUTHORITATIVE FOR THIS MOMENT. Use these facts only when they genuinely give you something natural to say. Do not recite them.\\n${gameContext}`,
+			});
+		}
+		messages.push({
+			role: "user",
+			content: "There is a quiet pause in the conversation. Is there something you would genuinely like to say to the player now? You may speak, or choose to stay quiet using the exact quiet token in your instructions.",
+		});
+
+		const result = await env.AI.run<typeof MODEL_ID>(MODEL_ID, {
+			messages,
+			max_completion_tokens: 140,
+			temperature: 0.85,
+			chat_template_kwargs: {
+				enable_thinking: false,
+			},
+			reasoning_effort: null,
+		}) as unknown as {
+			response?: unknown;
+			choices?: Array<{
+				message?: { content?: unknown };
+				finish_reason?: unknown;
+			}>;
+		};
+
+		const responseText =
+			typeof result.response === "string" && result.response.trim().length > 0
+				? result.response.trim()
+				: null;
+		const choiceText =
+			typeof result.choices?.[0]?.message?.content === "string"
+				&& result.choices[0].message.content.trim().length > 0
+				? result.choices[0].message.content.trim()
+				: null;
+		const reply = responseText ?? choiceText;
+
+		if (!reply || reply === AUTONOMOUS_QUIET_TOKEN || reply.includes(AUTONOMOUS_QUIET_TOKEN)) {
+			return jsonResponse({ spoke: false });
+		}
+
+		const previousKurohaMessage = [...history]
+			.reverse()
+			.find((message) => message.role === "assistant")?.content;
+		if (previousKurohaMessage
+			&& previousKurohaMessage.trim().toLowerCase() === reply.toLowerCase()) {
+			return jsonResponse({ spoke: false });
+		}
+
+		return jsonResponse({
+			spoke: true,
+			reply: reply.trim(),
+			model: MODEL_ID,
+		});
+	} catch (error) {
+		console.error("Kuroha's autonomous message failed:", error);
+		return jsonResponse({ error: "Kuroha couldn't start a conversation just now." }, 502);
 	}
 }
 
@@ -790,6 +960,16 @@ export default {
 				return jsonResponse({ error: "Unauthorized." }, 401);
 			}
 			return handleGameAwarenessRequest(env);
+		}
+
+		if (url.pathname === "/api/companion/initiative") {
+			if (request.method !== "POST") {
+				return jsonResponse({ error: "Method not allowed." }, 405);
+			}
+			if (!isAuthorized(request, env.KUROHA_CHAT_PASSWORD)) {
+				return jsonResponse({ error: "Unauthorized." }, 401);
+			}
+			return handleAutonomousThought(request, env);
 		}
 
 		if (url.pathname === "/api/companion") {
