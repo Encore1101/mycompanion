@@ -1680,10 +1680,7 @@ async function handleGameAwarenessRequest(env: Env): Promise<Response> {
 
 		return jsonResponse({
 			available: true,
-			location: describePlatformLocation(
-				snapshot.companionPosition.x,
-				snapshot.companionPosition.z,
-			),
+			location: describePlatformLocation(snapshot),
 			playerState,
 			searching: snapshot.isSearchingForPlayer,
 			absenceMood,
