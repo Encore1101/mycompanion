@@ -238,10 +238,19 @@ async function captureFrameForKuroha() {
       return;
     }
     if (!response.ok || result.ok !== true || typeof result.caption !== "string") {
+      const debugFields = result.debug && typeof result.debug === "object"
+        ? [
+            ...(Array.isArray(result.debug.outputKeys) ? result.debug.outputKeys : []),
+            ...(Array.isArray(result.debug.nestedKeys) ? result.debug.nestedKeys : []),
+          ]
+        : [];
+      const diagnostic = debugFields.length > 0
+        ? ` (Model fields: ${debugFields.join(", ")})`
+        : "";
       throw new Error(
-        typeof result.error === "string"
+        (typeof result.error === "string"
           ? result.error
-          : "Kuroha could not receive this picture.",
+          : "Kuroha could not receive this picture.") + diagnostic,
       );
     }
 
