@@ -839,12 +839,12 @@ async function handleAutonomousThought(request: Request, env: Env): Promise<Resp
 		});
 		messages.push({
 			role: "user",
-			content: "There is a quiet pause in the conversation. Is there something you would genuinely like to say to the player now? You may speak, or choose to stay quiet using the exact quiet token in your instructions.",
+			content: "There is a quiet pause in the conversation. Is there something you would genuinely like to say or do right now? You may share a thought, choose a small walk, or remain quiet. Follow the exact JSON format in your instructions.",
 		});
 
 		const result = await env.AI.run<typeof MODEL_ID>(MODEL_ID, {
 			messages,
-			max_completion_tokens: 140,
+			max_completion_tokens: 180,
 			temperature: 0.85,
 			chat_template_kwargs: {
 				enable_thinking: false,
@@ -867,9 +867,34 @@ async function handleAutonomousThought(request: Request, env: Env): Promise<Resp
 				&& result.choices[0].message.content.trim().length > 0
 				? result.choices[0].message.content.trim()
 				: null;
-		const reply = responseText ?? choiceText;
+		const modelText = responseText ?? choiceText;
+		if (!modelText) {
+			return jsonResponse({ spoke: false });
+		}
 
-		if (!reply || reply === AUTONOMOUS_QUIET_TOKEN || reply.includes(AUTONOMOUS_QUIET_TOKEN)) {
+		const firstBrace = modelText.indexOf("{");
+		const lastBrace = modelText.lastIndexOf("}");
+		if (firstBrace < 0 || lastBrace <= firstBrace) {
+			console.warn("Kuroha's autonomous reply was not valid JSON.");
+			return jsonResponse({ spoke: false });
+		}
+
+		let decision: { reply?: unknown; action?: unknown };
+		try {
+			decision = JSON.parse(modelText.slice(firstBrace, lastBrace + 1)) as {
+				reply?: unknown;
+				action?: unknown;
+			};
+		} catch {
+			console.warn("Kuroha's autonomous reply could not be parsed.");
+			return jsonResponse({ spoke: false });
+		}
+
+		if (typeof decision.reply !== "string" || !decision.reply.trim()) {
+			return jsonResponse({ spoke: false });
+		}
+		const reply = decision.reply.trim();
+		if (reply === AUTONOMOUS_QUIET_TOKEN || reply.includes(AUTONOMOUS_QUIET_TOKEN)) {
 			return jsonResponse({ spoke: false });
 		}
 
@@ -881,9 +906,29 @@ async function handleAutonomousThought(request: Request, env: Env): Promise<Resp
 			return jsonResponse({ spoke: false });
 		}
 
+		// Self-initiated movement is limited to a short walk in a direction
+		// Kuroha explicitly chose in her own structured decision.
+		let queuedAction: CompanionGameAction | null = null;
+		const proposedAction = parseCompanionGameAction(decision.action);
+		if (proposedAction?.type === "walk_toward") {
+			const enqueueResponse = await mailbox.fetch("https://companion-bridge/enqueue-action", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ action: proposedAction }),
+			});
+			if (enqueueResponse.ok) {
+				const enqueueResult = await enqueueResponse.json() as { queued?: boolean };
+				if (enqueueResult.queued === true) {
+					queuedAction = proposedAction;
+				}
+			}
+		}
+
 		return jsonResponse({
 			spoke: true,
-			reply: reply.trim(),
+			reply,
+			actionQueued: queuedAction !== null,
+			action: queuedAction?.type ?? null,
 			model: MODEL_ID,
 		});
 	} catch (error) {
