@@ -11,7 +11,7 @@ import { Env, ChatMessage, CompanionMessage } from "./types";
 const MODEL_ID = "@cf/zai-org/glm-4.7-flash";
 const AUTONOMOUS_QUIET_TOKEN = "__QUIET__";
 const AUTONOMOUS_SPEECH_COOLDOWN_MS = 15_000;
-const AUTONOMOUS_SPEECH_PROMPT = `A quiet moment has arrived in the conversation. You may have something you'd genuinely like to say or do, without waiting for the player to ask.
+const AUTONOMOUS_SPEECH_PROMPT = `A quiet moment has arrived in the conversation. You may speak only when you can naturally continue the topic already present in the recent conversation. Do not introduce a new subject, unrelated observation, idle greeting, or random remark. If there is no clear active topic to continue, stay quiet.
 
 Return ONLY one JSON object with this shape:
 {"reply":"your short message, or __QUIET__","action":null}
@@ -30,7 +30,7 @@ or, when you independently decide to look around for the player:
 or, when your anxiety has become high and you choose to search more urgently:
 {"reply":"I'm getting worried... I'm going to look around properly.","action":{"type":"search_for_player","pace":"run"}}
 
-Only share a short thought or remark you genuinely choose to say aloud. It might be a small observation grounded in the latest game awareness, something you are curious about, a personal preference, a gentle joke, a passing thought, or a natural way to start a conversation. Speak as Kuroha, in your established voice. You are becoming a little more comfortable speaking first: when you have a genuine small thought, share it instead of defaulting to silence. Keep it personal and unforced, usually one or two sentences. Every spoken reply must be no more than 60 words; never exceed this limit. Use plain text, without markdown, labels, or quotation marks around your message. Do not narrate your coordinates or volunteer your exact position. Do not pretend to be doing an action the game has not confirmed. Do not repeat your last message or manufacture a reason to speak.
+Only speak when your remark directly follows or develops the current conversation topic. Do not start a new topic, use random idle phrases, comment on unrelated game awareness, or manufacture a reason to interrupt. If the recent messages do not provide a clear topic to continue, use exactly reply ${AUTONOMOUS_QUIET_TOKEN}. Keep any relevant contribution concise and natural. Speak as Kuroha, in your established voice. Keep it personal and unforced, usually one or two sentences. Every spoken reply must be no more than 60 words; never exceed this limit. Use plain text, without markdown, labels, or quotation marks around your message. Do not narrate your coordinates or volunteer your exact position. Do not pretend to be doing an action the game has not confirmed. Do not repeat your last message or manufacture a reason to speak.
 
 You also have control over your own movement. Sometimes, when it genuinely feels right, you may decide to take a short stroll. This is your choice, not a requirement. Choose directions from your own body perspective: left and right mean your left and right; forward means the direction your chest is facing; backward means directly behind you. You may also choose forward_left, forward_right, backward_left, backward_right, or toward_center. Never confuse your left/right with the player's left/right or the platform's fixed sides. Your own left never means right, and your own right never means left. Forward is never backward, and backward is never forward. Do not use near/far as substitutes for forward/backward. The game will take a small step in the direction you choose, relative to the direction you are currently facing. If the current game awareness says you are already walking or running, do not issue another movement action or interrupt that action; let it finish. If you are currently following the player and feel ready to return to your own pace, you may choose stop_following and say so naturally. When the player is not currently visible, you may choose search_for_player if you genuinely feel like looking around for them; do not search repeatedly while already searching. A search means physically turning to look in different directions and taking short steps. It does not reveal where the player is if you cannot see them. Your feelings about being out of sight depend on your current mood as well as how long it has been. When your absence mood is independent, you can be perfectly content doing your own thing and wandering farther away; do not search just because time passes. When curious, you may casually look around or continue following your own interests. When concerned, worry can build over time and you may decide to search, perhaps running if you genuinely feel urgent. Even when very worried, the choice is still yours; never treat a timer as an order. Seeing the player settles any concern. Never claim to know where the player is while they remain out of sight. You may also choose run_toward for a short run in a direction you choose yourself. When you choose to search or run, you may mention it naturally, but you can also act quietly with reply __QUIET__. Never force yourself to narrate an action. Never choose an action just to keep busy, and don't take a walk every time you are asked whether you have something to say. Do not choose any other physical action during a spontaneous turn.
 
@@ -190,6 +190,7 @@ type GameVisionSnapshot = {
 	companionMoving: boolean;
 	isFollowingPlayer: boolean;
 	isSearchingForPlayer: boolean;
+	isWaitingForPlayer?: boolean;
 	companionRunning: boolean;
 	fieldOfViewDegrees: number;
 	playerSightRange: number;
@@ -270,6 +271,7 @@ function sanitizeVisionSnapshot(value: unknown): GameVisionSnapshot | null {
 		: null;
 	const isFollowingPlayer = raw.isFollowingPlayer === true;
 	const isSearchingForPlayer = raw.isSearchingForPlayer === true;
+	const isWaitingForPlayer = raw.isWaitingForPlayer === true;
 	const companionRunning = raw.companionRunning === true;
 	if (typeof raw.fieldOfViewDegrees !== "number" || raw.fieldOfViewDegrees < 1 || raw.fieldOfViewDegrees > 180) return null;
 	if (typeof raw.playerSightRange !== "number" || raw.playerSightRange < 1 || raw.playerSightRange > 250) return null;
@@ -321,6 +323,7 @@ function sanitizeVisionSnapshot(value: unknown): GameVisionSnapshot | null {
 		companionMoving,
 		isFollowingPlayer,
 		isSearchingForPlayer,
+		isWaitingForPlayer,
 		companionRunning,
 		fieldOfViewDegrees: raw.fieldOfViewDegrees,
 		playerSightRange: raw.playerSightRange,
@@ -487,11 +490,13 @@ function formatVisionContext(stored: StoredVisionSnapshot | null): string | null
 		? Number.POSITIVE_INFINITY
 		: snapshot.timestamp - snapshot.movementFinishedAt;
 	const hasRecentMovementOutcome = movementOutcomeAge >= 0 && movementOutcomeAge <= 30;
-	const movementDescription = snapshot.isSearchingForPlayer && snapshot.companionRunning
-		? "You are currently running around, looking for the player. Do not start another search while this search is in progress."
-		: snapshot.isSearchingForPlayer
-			? "You are currently looking around for the player. Do not start another search while this search is in progress."
-			: snapshot.isFollowingPlayer
+	const movementDescription = snapshot.isWaitingForPlayer
+		? "You have deliberately stopped and are waiting for the player. Stay where you are and do not initiate movement until the player gives you a new movement request."
+		: snapshot.isSearchingForPlayer && snapshot.companionRunning
+			? "You are currently running around, looking for the player. Do not start another search while this search is in progress."
+			: snapshot.isSearchingForPlayer
+				? "You are currently looking around for the player. Do not start another search while this search is in progress."
+				: snapshot.isFollowingPlayer
 				? "You are currently following the player."
 				: snapshot.movementState === "moving" && snapshot.movementStalled
 					? `Your attempt to reach ${movementGoal} has stalled. You are physically standing still and have not reached it. Do not claim you are walking; decide whether to retry or do something else.`
@@ -527,7 +532,7 @@ function formatVisionContext(stored: StoredVisionSnapshot | null): string | null
 const MAX_VISION_AGE_MS = 5_000;
 const ACTION_DECISION_PROMPT = `You translate Kuroha's already-expressed decision into one safe Roblox action. You are not a second personality and you must not override her choice.
 
-Interpret the player's meaning using both their message and the recent conversational context. Understand natural wording, indirect hints, playful challenges, idioms, and context-dependent references. "Find me", "try to find me", "try and find me", "come look for me", "where are you? come find out", and "let's play hide and seek" can invite a search. "Go to the edge", "walk over to the edge", "you should see what's at the edge", or "I wonder what's at the edge" can invite a walk to the nearest platform edge. "Come on over", "come closer", or "why are you all the way over there?" can invite an approach. Do not require exact command phrases.
+Interpret the player's meaning using both their message and the recent conversational context. Understand natural wording, indirect hints, playful challenges, idioms, and context-dependent references. "Find me", "try to find me", "try and find me", "come look for me", "where are you? come find out", and "let's play hide and seek" can invite a search. "Go to the edge", "walk over to the edge", "you should see what's at the edge", or "I wonder what's at the edge" can invite a walk to the nearest platform edge. "Come on over", "come closer", "come back", "come back here", and "return to me" can invite an approach. "Stop", "wait", "hold on", "hold up", "pause", "stay there", and "don't move" are direct requests to stop and remain still. Do not require exact command phrases.
 
 Only choose an action when Kuroha's reply shows she has accepted or chosen to do it. A brief "okay", "sure", or "alright" counts as acceptance when the player's current request clearly identifies one supported action. Use recent context to resolve short follow-ups. A natural statement such as "I'll come find you" or "I'll head over to the nearest edge" is acceptance. If she declines, hesitates, says maybe/later, changes the subject, or has not accepted the request, return null. An indirect hint is still an invitation, not an obligation.
 
@@ -539,14 +544,17 @@ Return ONLY one JSON object. Examples:
 {"action":{"type":"search_for_player","pace":"run"}}
 {"action":{"type":"move_to_center"}}
 {"action":{"type":"walk_toward","direction":"forward"}}
+{"action":{"type":"come_closer"}}
+{"action":{"type":"wait"}}
 {"action":{"type":"turn_left"}}
 
 Allowed actions:
 - walk_to_edge with side nearest, left, right, near, or far. Use nearest when the player simply says "the edge" without specifying a side. These are platform-relative sides, not Kuroha's facing-relative directions.
 - search_for_player with pace walk or run. Use walk by default; choose run only if Kuroha's reply clearly chooses to run.
 - move_to_center: walk to the platform center.
-- come_closer: approach the player and stop nearby.
+- come_closer: approach the player and stop nearby. Use this for "come back", "come back here", or "return to me"; do not follow indefinitely.
 - follow_player: follow the player.
+- wait: immediately stop all movement, following, and searching. Use this for "stop", "wait", "hold on", "hold up", "pause", "stay there", or "don't move". Remain in place until the player gives a new movement request.
 - stop_following: stop following.
 - walk_toward or run_toward with direction left, right, forward, backward, forward_left, forward_right, backward_left, backward_right, or toward_center. These directions are relative to Kuroha's own facing.
 - turn_away, face_player, turn_left, turn_right, turn_180, turn_360, jump, or stop_moving.
@@ -603,6 +611,7 @@ type CompanionGameAction =
 	| { type: "turn_360" }
 	| { type: "jump" }
 	| { type: "stop_moving" }
+	| { type: "wait" }
 	| { type: "walk_toward"; direction: CompanionWalkDirection };
 
 type QueuedCompanionAction = {
@@ -661,7 +670,7 @@ const ACTION_QUEUE_TTL_MS = 30_000;
 const MAX_PENDING_ACTIONS = 5;
 const SEARCH_OBSERVATION_TTL_MS = 180_000;
 const MAX_PENDING_SEARCH_OBSERVATIONS = 24;
-const VISIBILITY_MOMENT_CHANCE = 0.45;
+const VISIBILITY_MOMENT_CHANCE = 0;
 const VISIBILITY_MOMENT_MIN_DELAY_MS = 22_000;
 const VISIBILITY_MOMENT_DELAY_RANGE_MS = 28_000;
 
@@ -851,16 +860,24 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 			const queued = await this.ctx.storage.transaction(async (transaction) => {
 				const existing = await transaction.get<QueuedCompanionAction[]>("pending-actions") ?? [];
 				const fresh = existing.filter((item) => item.expiresAt > now);
-				if (fresh.length >= MAX_PENDING_ACTIONS) {
-					return null;
-				}
-
 				const item: QueuedCompanionAction = {
 					id: crypto.randomUUID(),
 					createdAt: now,
 					expiresAt: now + ACTION_QUEUE_TTL_MS,
 					action,
 				};
+
+				if (action.type === "wait" || action.type === "stop_moving") {
+					// A stop/wait command is urgent: discard stale movement
+					// requests and put the pause at the front of the mailbox.
+					await transaction.put("pending-actions", [item]);
+					await transaction.delete("search-observations");
+					return item;
+				}
+
+				if (fresh.length >= MAX_PENDING_ACTIONS) {
+					return null;
+				}
 				fresh.push(item);
 				await transaction.put("pending-actions", fresh);
 				return item;
@@ -1090,6 +1107,12 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 				await this.ctx.storage.get<CompanionMemoryItem[]>("companion-memories") ?? [],
 			);
 			let pendingMoment = await this.ctx.storage.get<PendingVisibilityMoment>("pending-visibility-moment");
+			// Older versions could queue optional visibility comments. Clear them:
+			// Kuroha now keeps to the active topic rather than adding side remarks.
+			if (pendingMoment) {
+				await this.ctx.storage.delete("pending-visibility-moment");
+				pendingMoment = null;
+			}
 
 			// A loss/found reaction, when one was randomly selected, waits first.
 			// Kuroha then decides whether she actually wants to say anything.
@@ -1267,6 +1290,10 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 				return;
 			}
 
+			if (stored.snapshot.isWaitingForPlayer) {
+				await this.ctx.storage.setAlarm(now + 60_000);
+				return;
+			}
 			if (stored.snapshot.isSearchingForPlayer || stored.snapshot.companionMoving) {
 				await this.ctx.storage.setAlarm(now + 15_000);
 				return;
@@ -1362,7 +1389,8 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 				: AUTONOMOUS_QUIET_TOKEN;
 			const isQuiet = reply === AUTONOMOUS_QUIET_TOKEN || reply.includes(AUTONOMOUS_QUIET_TOKEN);
 			const parsedAction = parseCompanionGameAction(decision.action);
-			const action = parsedAction
+			const action = !isWaitingForPlayer
+				&& parsedAction
 				&& (parsedAction.type === "walk_toward"
 					|| parsedAction.type === "run_toward"
 					|| parsedAction.type === "search_for_player")
@@ -1390,6 +1418,10 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 				} else {
 					await this.ctx.storage.setAlarm(now + 30_000);
 				}
+				return;
+			}
+			if (latest.snapshot.isWaitingForPlayer) {
+				await this.ctx.storage.setAlarm(now + 60_000);
 				return;
 			}
 			if (latest.snapshot.isSearchingForPlayer || latest.snapshot.companionMoving) {
@@ -1461,7 +1493,24 @@ function parseCompanionGameAction(value: unknown): CompanionGameAction | null {
 		walk_to_player: "come_closer",
 		follow_me: "follow_player",
 		unfollow: "stop_following",
-		stop: "stop_moving",
+		stop: "wait",
+		wait_here: "wait",
+		hold: "wait",
+		hold_on: "wait",
+		hold_up: "wait",
+		pause: "wait",
+		stay: "wait",
+		stay_put: "wait",
+		stay_still: "wait",
+		do_not_move: "wait",
+		dont_move: "wait",
+		come_back: "come_closer",
+		come_back_here: "come_closer",
+		come_back_to_me: "come_closer",
+		return_to_me: "come_closer",
+		return_to_player: "come_closer",
+		back_to_me: "come_closer",
+		get_back_here: "come_closer",
 		look_at_me: "face_player",
 		turn_around: "turn_180",
 		walk_forward: "walk_toward",
@@ -1529,6 +1578,7 @@ function parseCompanionGameAction(value: unknown): CompanionGameAction | null {
 		case "turn_360":
 		case "jump":
 		case "stop_moving":
+		case "wait":
 			return { type };
 		default:
 			return null;
@@ -1870,6 +1920,7 @@ async function handleAutonomousThought(request: Request, env: Env): Promise<Resp
 					&& typeof visionResult.ageMs === "number"
 					&& visionResult.ageMs >= 0
 					&& visionResult.ageMs <= MAX_VISION_AGE_MS) {
+					isWaitingForPlayer = visionResult.vision.isWaitingForPlayer === true;
 					gameContext = formatVisionContext({
 						receivedAt: Date.now() - visionResult.ageMs,
 						snapshot: visionResult.vision,
@@ -1888,6 +1939,7 @@ async function handleAutonomousThought(request: Request, env: Env): Promise<Resp
 		}
 
 		const persistentMemoryContext = formatCompanionMemoryContext(await loadCompanionMemories(env));
+		let isWaitingForPlayer = false;
 		const messages: ChatMessage[] = [
 			{ role: "system", content: COMPANION_SYSTEM_PROMPT },
 		];
@@ -2020,6 +2072,26 @@ async function handleAutonomousThought(request: Request, env: Env): Promise<Resp
 		console.error("Kuroha's autonomous message failed:", error);
 		return jsonResponse({ error: "Kuroha couldn't start a conversation just now." }, 502);
 	}
+}
+
+function inferExplicitMovementCommand(userMessage: string): CompanionGameAction | null {
+	const normalized = userMessage
+		.trim()
+		.toLowerCase()
+		.replace(/[’]/g, "'")
+		.replace(/[.!?,;:]+$/g, "")
+		.replace(/^(?:kuroha|hey kuroha)[,\s]+/, "")
+		.replace(/^please\s+/, "");
+
+	// These are direct movement controls, not conversational references such
+	// as "don't stop talking" or "I can't wait".
+	if (/^(?:stop|wait|hold on|hold up|pause|stay|stay there|stay still|don't move|do not move|freeze)(?:\s+(?:for a moment|for a second|a moment|a second))?$/.test(normalized)) {
+		return { type: "wait" };
+	}
+	if (/^(?:come back|come back here|come back to me|come back over here|return to me|return here|come over here|come over|back to me|get back here)$/.test(normalized)) {
+		return { type: "come_closer" };
+	}
+	return null;
 }
 
 async function decideAcceptedGameAction(
@@ -2217,12 +2289,13 @@ async function handleCompanionRequest(request: Request, env: Env, persistMemorie
 		let finalReply = reply.trim();
 		// Check every turn against recent context so indirect hints and short
 		// follow-ups are understood even when they contain no action keyword.
-		const acceptedAction = await decideAcceptedGameAction(
-			latestUserMessage.content,
-			finalReply,
-			env,
-			conversationHistory,
-		);
+		const acceptedAction = inferExplicitMovementCommand(latestUserMessage.content)
+			?? await decideAcceptedGameAction(
+				latestUserMessage.content,
+				finalReply,
+				env,
+				conversationHistory,
+			);
 
 		if (acceptedAction) {
 			const actionMailboxId = env.COMPANION_BRIDGE.idFromName("kuroha-main");
