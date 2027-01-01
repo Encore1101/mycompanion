@@ -535,7 +535,7 @@ const ACTION_DECISION_PROMPT = `You translate Kuroha's already-expressed decisio
 
 Interpret the player's intended action semantically, using the full message and recent conversational context. Understand direct and indirect requests, paraphrases, idioms, playful challenges, and references whose meaning depends on earlier dialogue. Distinguish among requests to pause your movement, return to the player's vicinity, search for a player who may be hidden, follow the player, approach them, or explore a place or direction. Different natural wordings with the same intent must lead to the same interpretation. Do not rely on exact command phrases, keyword matching, or a fixed vocabulary. Consider context to avoid mistaking figurative or conversational language for a physical instruction.
 
-Only choose an action when Kuroha's reply shows she has accepted or chosen to do it. A brief "okay", "sure", or "alright" counts as acceptance when the player's current request clearly identifies one supported action. Use recent context to resolve short follow-ups. A natural statement such as "I'll come find you" or "I'll head over to the nearest edge" is acceptance. If she declines, hesitates, says maybe/later, changes the subject, or has not accepted the request, return null. An indirect hint is still an invitation, not an obligation.
+Only choose an action when Kuroha's reply shows she has accepted or chosen to do it. A brief acknowledgement counts only when the immediate request clearly identifies one supported action; ordinary conversational agreement is not enough. Use recent context to resolve short follow-ups. Her reply must communicate an actual intention to carry out the action. If she declines, hesitates, leaves it for later, changes the subject, or has not accepted the request, return null. An indirect hint is an invitation, not an obligation.
 
 Return ONLY one JSON object. Examples:
 {"action":null}
@@ -1335,7 +1335,7 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 
 							const latestVision = await transaction.get<StoredVisionSnapshot>("latest-vision");
 						if (!latestVision || Date.now() - latestVision.receivedAt > MAX_VISION_AGE_MS) {
-							await transaction.put<PendingVisibilityMoment>( "pending-visibility-moment", {
+							await transaction.put<PendingVisibilityMoment>("pending-visibility-moment", {
 								...current,
 								dueAt: Date.now() + 10_000,
 							});
