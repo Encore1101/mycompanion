@@ -1,10 +1,11 @@
 /**
  * Kuroha's private external conversation page.
  *
- * The visible transcript and recent chat context live only in page memory.
- * The raw conversation is not persisted. Kuroha separately keeps a compact,
- * selected set of long-term memories in her private Durable Object storage.
- * The model receives only the most recent four exchanges plus those memories.
+ * The page keeps the visible transcript in memory. A rolling eight-message
+ * context is shared temporarily through the Companion Durable Object so
+ * webchat, Roblox events, and autonomous decisions stay in sync; it expires
+ * after 30 minutes without activity. Kuroha's selected long-term memories
+ * are stored separately.
  */
 const unlockPanel = document.getElementById("unlock-panel");
 const companionPanel = document.getElementById("companion-panel");
@@ -387,6 +388,45 @@ async function sendBridgeTest() {
   }
 }
 
+async function restoreConversationContext() {
+  if (!accessPassphrase) return;
+
+  try {
+    const response = await fetch("/api/companion/context", {
+      method: "GET",
+      headers: { Authorization: `Bearer ${accessPassphrase}` },
+      cache: "no-store",
+    });
+    if (!response.ok) return;
+
+    const result = await response.json().catch(() => ({}));
+    if (!Array.isArray(result.messages)) return;
+
+    conversationContext = result.messages
+      .filter((message) =>
+        (message?.role === "user" || message?.role === "assistant")
+        && typeof message.content === "string"
+        && message.content.trim(),
+      )
+      .slice(-8)
+      .map((message) => ({ role: message.role, content: message.content.trim() }));
+
+    for (const row of chatHistory.querySelectorAll(".message-row")) {
+      row.remove();
+    }
+    if (conversationContext.length === 0) {
+      if (emptyState && !emptyState.isConnected) chatHistory.prepend(emptyState);
+      return;
+    }
+
+    for (const message of conversationContext) {
+      appendMessage(message.role, message.content);
+    }
+  } catch (error) {
+    console.warn("Could not restore Kuroha's recent conversation:", error);
+  }
+}
+
 async function unlock(event) {
   event.preventDefault();
   if (unlockButton.disabled) return;
@@ -417,6 +457,7 @@ async function unlock(event) {
     companionPanel.hidden = false;
     setGameRunning(false);
     gameAwarenessStatus.textContent = "Game: waiting for Roblox...";
+    await restoreConversationContext();
     startGameAwarenessPolling();
     startAutonomousSpeech();
     focusComposerOnDesktop();
