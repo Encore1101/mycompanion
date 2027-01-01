@@ -1865,6 +1865,42 @@ async function updateCompanionMemories(
 	}
 }
 
+async function syncRecentConversation(
+	env: Env,
+	messages: CompanionMessage[],
+): Promise<CompanionMessage[]> {
+	try {
+		const mailboxId = env.COMPANION_BRIDGE.idFromName("kuroha-main");
+		const mailbox = env.COMPANION_BRIDGE.get(mailboxId);
+		const response = await mailbox.fetch("https://companion-bridge/sync-conversation", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ messages: messages.slice(-MAX_RECENT_CONVERSATION_MESSAGES) }),
+		});
+		if (!response.ok) return messages.slice(-MAX_RECENT_CONVERSATION_MESSAGES);
+		const result = await response.json() as { messages?: unknown };
+		const synced = readConversationMessages(result.messages);
+		return synced.length > 0 ? synced : messages.slice(-MAX_RECENT_CONVERSATION_MESSAGES);
+	} catch (error) {
+		console.warn("Could not sync Kuroha's short-term conversation context:", error);
+		return messages.slice(-MAX_RECENT_CONVERSATION_MESSAGES);
+	}
+}
+
+async function appendRecentConversationMessage(env: Env, message: CompanionMessage): Promise<void> {
+	try {
+		const mailboxId = env.COMPANION_BRIDGE.idFromName("kuroha-main");
+		const mailbox = env.COMPANION_BRIDGE.get(mailboxId);
+		await mailbox.fetch("https://companion-bridge/append-conversation", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ message }),
+		});
+	} catch (error) {
+		console.warn("Could not append to Kuroha's short-term conversation context:", error);
+	}
+}
+
 function enforceWordLimit(value: string, maximum = 60): string {
 	const words = value.trim().split(/\s+/).filter(Boolean);
 	if (words.length <= maximum) return value.trim();
@@ -1975,6 +2011,7 @@ async function handleAutonomousThought(request: Request, env: Env): Promise<Resp
 	}
 
 	try {
+		const recentHistory = await syncRecentConversation(env, history);
 		const mailboxId = env.COMPANION_BRIDGE.idFromName("kuroha-main");
 		const mailbox = env.COMPANION_BRIDGE.get(mailboxId);
 		const claimResponse = await mailbox.fetch("https://companion-bridge/claim-initiative", {
@@ -2029,7 +2066,7 @@ async function handleAutonomousThought(request: Request, env: Env): Promise<Resp
 		if (persistentMemoryContext) {
 			messages.push({ role: "system", content: persistentMemoryContext });
 		}
-		messages.push(...history.slice(-8));
+		messages.push(...recentHistory.slice(-8));
 		if (gameContext) {
 			messages.push({
 				role: "system",
@@ -2103,7 +2140,7 @@ async function handleAutonomousThought(request: Request, env: Env): Promise<Resp
 		const reply = enforceWordLimit(decision.reply.trim(), 60);
 		const isQuiet = reply === AUTONOMOUS_QUIET_TOKEN || reply.includes(AUTONOMOUS_QUIET_TOKEN);
 
-		const previousKurohaMessage = [...history]
+		const previousKurohaMessage = [...recentHistory]
 			.reverse()
 			.find((message) => message.role === "assistant")?.content;
 		if (!isQuiet && previousKurohaMessage
@@ -2145,6 +2182,7 @@ async function handleAutonomousThought(request: Request, env: Env): Promise<Resp
 			});
 		}
 
+		await appendRecentConversationMessage(env, { role: "assistant", content: reply });
 		return jsonResponse({
 			spoke: true,
 			reply,
@@ -2223,6 +2261,15 @@ async function handleCompanionRequest(request: Request, env: Env, persistMemorie
 	}
 
 	try {
+		const sharedConversation = await syncRecentConversation(env, parsedMessages);
+		const latestUserMessage = parsedMessages[parsedMessages.length - 1];
+		const sharedLastMessage = sharedConversation[sharedConversation.length - 1];
+		const conversationHistory = sharedLastMessage
+			&& latestUserMessage
+			&& sharedLastMessage.role === "user"
+			&& sharedLastMessage.content === latestUserMessage.content
+			? sharedConversation.slice(0, -1)
+			: sharedConversation;
 		let gameContext: string | null = null;
 		let latestVision: GameVisionSnapshot | null = null;
 		try {
@@ -2254,13 +2301,14 @@ async function handleCompanionRequest(request: Request, env: Env, persistMemorie
 			console.warn("Could not read the latest Roblox perception data:", visionError);
 		}
 
-		const latestUserMessage = parsedMessages[parsedMessages.length - 1];
 		const groundedLocationReply = latestUserMessage
 			? answerLocationQuestion(latestUserMessage.content, latestVision)
 			: null;
 		if (groundedLocationReply) {
+			const reply = enforceWordLimit(groundedLocationReply, 60);
+			await appendRecentConversationMessage(env, { role: "assistant", content: reply });
 			return jsonResponse({
-				reply: enforceWordLimit(groundedLocationReply, 60),
+				reply,
 				model: MODEL_ID,
 				perceptionGrounded: true,
 			});
@@ -2270,8 +2318,10 @@ async function handleCompanionRequest(request: Request, env: Env, persistMemorie
 			? answerPlayerVisibilityQuestion(latestUserMessage.content, latestVision)
 			: null;
 		if (groundedVisibilityReply) {
+			const reply = enforceWordLimit(groundedVisibilityReply, 60);
+			await appendRecentConversationMessage(env, { role: "assistant", content: reply });
 			return jsonResponse({
-				reply: enforceWordLimit(groundedVisibilityReply, 60),
+				reply,
 				model: MODEL_ID,
 				perceptionGrounded: true,
 			});
@@ -2281,7 +2331,6 @@ async function handleCompanionRequest(request: Request, env: Env, persistMemorie
 		// Keep the conversation for relationship and topic continuity, but place
 		// the newest game observation immediately before the current user message
 		// so older dialogue cannot be mistaken for present-world evidence.
-		const conversationHistory = parsedMessages.slice(0, -1);
 		const currentTurnMessages: ChatMessage[] = [];
 		const persistentMemoryContext = formatCompanionMemoryContext(await loadCompanionMemories(env));
 		if (persistentMemoryContext) {
@@ -2381,6 +2430,7 @@ async function handleCompanionRequest(request: Request, env: Env, persistMemorie
 		}
 
 		finalReply = enforceWordLimit(finalReply, 60);
+		await appendRecentConversationMessage(env, { role: "assistant", content: finalReply });
 		if (persistMemories) {
 			await updateCompanionMemories(env, latestUserMessage.content, finalReply);
 		}
@@ -2406,20 +2456,76 @@ export default {
 			return env.ASSETS.fetch(request);
 		}
 
-		// Roblox sends each separate spoken observation from Kuroha's active search here.
+		// Roblox reports semantic events; Kuroha writes the actual words herself.
 		if (url.pathname === "/api/bridge/search-observation") {
-			if (request.method !== "POST") {
-				return jsonResponse({ error: "Method not allowed." }, 405);
-			}
-			if (!isAuthorized(request, env.ROBLOX_API_KEY)) {
-				return jsonResponse({ error: "Unauthorized." }, 401);
-			}
+			if (request.method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
+			if (!isAuthorized(request, env.ROBLOX_API_KEY)) return jsonResponse({ error: "Unauthorized." }, 401);
+
+			const body = await request.json() as { event?: unknown };
+			if (body.event !== "player_found") return jsonResponse({ error: "Unsupported companion event." }, 400);
+
 			const mailboxId = env.COMPANION_BRIDGE.idFromName("kuroha-main");
 			const mailbox = env.COMPANION_BRIDGE.get(mailboxId);
+			const [contextResponse, visionResponse] = await Promise.all([
+				mailbox.fetch("https://companion-bridge/conversation-context"),
+				mailbox.fetch("https://companion-bridge/latest-vision"),
+			]);
+			const contextResult = contextResponse.ok
+				? await contextResponse.json() as { messages?: unknown }
+				: { messages: [] };
+			const recentConversation = readConversationMessages(contextResult.messages);
+			let gameContext: string | null = null;
+			if (visionResponse.ok) {
+				const visionResult = await visionResponse.json() as {
+					vision?: GameVisionSnapshot | null;
+					ageMs?: number | null;
+					lastVisibleAt?: number | null;
+					unseenSince?: number | null;
+					absenceMood?: AbsenceMood | null;
+				};
+				if (visionResult.vision && typeof visionResult.ageMs === "number"
+					&& visionResult.ageMs >= 0 && visionResult.ageMs <= MAX_VISION_AGE_MS) {
+					gameContext = formatVisionContext({
+						receivedAt: Date.now() - visionResult.ageMs,
+						snapshot: visionResult.vision,
+						lastVisibleAt: visionResult.lastVisibleAt ?? null,
+						unseenSince: visionResult.unseenSince ?? null,
+						absenceMood: visionResult.absenceMood ?? null,
+					});
+				}
+			}
+
+			const result = await env.AI.run<typeof MODEL_ID>(MODEL_ID, {
+				messages: [
+					{ role: "system", content: COMPANION_SYSTEM_PROMPT },
+					...recentConversation,
+					...(gameContext ? [{ role: "system" as const, content: "LATEST GAME PERCEPTION — AUTHORITATIVE FOR THIS MOMENT.\\n" + gameContext }] : []),
+					{
+						role: "system",
+						content: "Roblox has just confirmed that you genuinely spotted the player during your active search. This is a real moment that directly continues what you were doing together. Say a brief, natural thing in your own voice acknowledging that you found them. Let your actual feelings and the recent conversation shape your words. Do not use a fixed announcement, do not introduce an unrelated topic, and do not claim details you cannot currently see. Respond aloud; do not choose an action. Return only the message itself, no JSON, in no more than 60 words.",
+					},
+				],
+				max_completion_tokens: 100,
+				temperature: 0.8,
+				chat_template_kwargs: { enable_thinking: false },
+				reasoning_effort: null,
+			}) as unknown as {
+				response?: unknown;
+				choices?: Array<{ message?: { content?: unknown } }>;
+			};
+			const generated = typeof result.response === "string" && result.response.trim()
+				? result.response.trim()
+				: typeof result.choices?.[0]?.message?.content === "string"
+					? result.choices[0].message.content.trim()
+					: "";
+			if (!generated || generated.includes(AUTONOMOUS_QUIET_TOKEN)) {
+				return jsonResponse({ error: "Kuroha could not form a natural response to finding you." }, 502);
+			}
+			const message = enforceWordLimit(generated, 60);
 			return mailbox.fetch("https://companion-bridge/enqueue-search-observation", {
 				method: "POST",
 				headers: { "content-type": "application/json" },
-				body: await request.text(),
+				body: JSON.stringify({ message }),
 			});
 		}
 
