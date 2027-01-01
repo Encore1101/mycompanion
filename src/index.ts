@@ -2309,6 +2309,7 @@ async function handleCompanionRequest(request: Request, env: Env, persistMemorie
 		return parsedMessages;
 	}
 
+	let failureStage = "prepare_conversation";
 	try {
 		const latestUserMessage = parsedMessages[parsedMessages.length - 1];
 		const existingConversation = await loadRecentConversation(env);
@@ -2326,6 +2327,7 @@ async function handleCompanionRequest(request: Request, env: Env, persistMemorie
 			: sharedConversation;
 		let gameContext: string | null = null;
 		let latestVision: GameVisionSnapshot | null = null;
+		failureStage = "read_game_perception";
 		try {
 			const mailboxId = env.COMPANION_BRIDGE.idFromName("kuroha-main");
 			const mailbox = env.COMPANION_BRIDGE.get(mailboxId);
@@ -2386,6 +2388,7 @@ async function handleCompanionRequest(request: Request, env: Env, persistMemorie
 		// the newest game observation immediately before the current user message
 		// so older dialogue cannot be mistaken for present-world evidence.
 		const currentTurnMessages: ChatMessage[] = [];
+		failureStage = "load_persistent_memories";
 		const persistentMemoryContext = formatCompanionMemoryContext(await loadCompanionMemories(env));
 		if (persistentMemoryContext) {
 			currentTurnMessages.push({ role: "system", content: persistentMemoryContext });
@@ -2398,6 +2401,7 @@ async function handleCompanionRequest(request: Request, env: Env, persistMemorie
 		}
 		currentTurnMessages.push(latestUserMessage);
 
+		failureStage = "generate_companion_reply";
 		const result = await env.AI.run<typeof MODEL_ID>(MODEL_ID, {
 			messages: [
 				{ role: "system", content: COMPANION_SYSTEM_PROMPT },
@@ -2449,6 +2453,7 @@ async function handleCompanionRequest(request: Request, env: Env, persistMemorie
 			return jsonResponse({ error: "The AI returned no visible text. Please retry." }, 502);
 		}
 
+		failureStage = "recheck_game_session";
 		if (!(await isGameSessionRunning(env))) {
 			return jsonResponse({ error: "The Roblox game is no longer running.", gameRunning: false }, 409);
 		}
@@ -2457,6 +2462,7 @@ async function handleCompanionRequest(request: Request, env: Env, persistMemorie
 		let finalReply = reply.trim();
 		// Let the model interpret the player's intent from the full message,
 		// Kuroha's response, and recent dialogue; no exact-phrase fallback.
+		failureStage = "interpret_player_action";
 		const acceptedAction = await decideAcceptedGameAction(
 			latestUserMessage.content,
 			finalReply,
@@ -2465,6 +2471,7 @@ async function handleCompanionRequest(request: Request, env: Env, persistMemorie
 		);
 
 		if (acceptedAction) {
+			failureStage = "enqueue_player_action";
 			const actionMailboxId = env.COMPANION_BRIDGE.idFromName("kuroha-main");
 			const actionMailbox = env.COMPANION_BRIDGE.get(actionMailboxId);
 			const enqueueResponse = await actionMailbox.fetch("https://companion-bridge/enqueue-action", {
@@ -2484,8 +2491,10 @@ async function handleCompanionRequest(request: Request, env: Env, persistMemorie
 		}
 
 		finalReply = enforceWordLimit(finalReply, 60);
+		failureStage = "persist_conversation";
 		await appendRecentConversationMessage(env, { role: "assistant", content: finalReply });
 		if (persistMemories) {
+			failureStage = "persist_personal_memories";
 			await updateCompanionMemories(env, latestUserMessage.content, finalReply);
 		}
 
@@ -2496,8 +2505,19 @@ async function handleCompanionRequest(request: Request, env: Env, persistMemorie
 			action: queuedAction?.type ?? null,
 		});
 	} catch (error) {
-		console.error("Companion AI request failed:", error);
-		return jsonResponse({ error: "The companion AI request failed." }, 502);
+		const errorName = error instanceof Error ? error.name : typeof error;
+		const errorMessage = error instanceof Error ? error.message : String(error);
+		console.error("Companion AI request failed:", {
+			stage: failureStage,
+			name: errorName,
+			message: errorMessage,
+			stack: error instanceof Error ? error.stack : undefined,
+		});
+		return jsonResponse({
+			error: "The companion AI request failed.",
+			stage: failureStage,
+			detail: errorMessage.slice(0, 320),
+		}, 502);
 	}
 }
 
