@@ -719,9 +719,6 @@ const ACTION_QUEUE_TTL_MS = 30_000;
 const MAX_PENDING_ACTIONS = 5;
 const SEARCH_OBSERVATION_TTL_MS = 180_000;
 const MAX_PENDING_SEARCH_OBSERVATIONS = 24;
-const VISIBILITY_MOMENT_CHANCE = 0;
-const VISIBILITY_MOMENT_MIN_DELAY_MS = 22_000;
-const VISIBILITY_MOMENT_DELAY_RANGE_MS = 28_000;
 
 function chooseAbsenceMood(): AbsenceMood {
 	const roll = Math.random();
@@ -1139,7 +1136,7 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 
 				// A sustained loss of sight is a meaningful conversational event.
 				// Schedule one AI-authored check-in and cancel it if the player reappears.
-				if (wasVisible && !isVisible) {
+				if (!isVisible && (wasVisible || previousForSession === null)) {
 					await transaction.put<PendingVisibilityMoment>("pending-visibility-moment", {
 						id: crypto.randomUUID(),
 						kind: "lost",
@@ -1286,11 +1283,11 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 							{
 								role: "system",
 								content: "You have not seen the player for a little while. " + momentDescription
-									+ " This is directly relevant to your shared presence, not an unrelated idle topic. Say one brief, sincere thing that naturally acknowledges you have not seen them and wonder whether they are alright or nearby. Let your actual mood shape how concerned you sound: gentle and low-key if relaxed, more openly worried if concern has built. Do not claim to know where they are, imply they are far away, or become melodramatic. Speak in your own words, not a canned phrase. Use the recent conversation as context. Do not choose a movement action for this moment. Return ONLY JSON with a short spoken reply and action null.",
+									+ " This is directly relevant to your shared presence, not an unrelated idle topic. Share a brief, sincere check-in that acknowledges you have not seen them and that you hope they are alright. Let your own feelings shape the wording: even when relaxed, show a little care; if worry has built, let it show more openly. Do not claim to know where they are, imply they are far away, or become melodramatic. Speak in your own words, not a canned phrase. Use the recent conversation as context. Do not choose a movement action for this moment. Return ONLY JSON with a short spoken reply and action null.",
 							},
 							{
 								role: "user",
-								content: "Would you like to say anything about the moment, or would you rather leave it unmentioned? It is fine to stay quiet. Follow the exact JSON format.",
+								content: "Respond with one short, natural check-in now, in your own words. This real change in visibility is a relevant reason to speak. Follow the exact JSON format.",
 							},
 						],
 						max_completion_tokens: 120,
@@ -1316,20 +1313,21 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 							const decision = JSON.parse(modelText.slice(firstBrace, lastBrace + 1)) as {
 								reply?: unknown;
 							};
-							if (typeof decision.reply === "string") {
-								const candidate = decision.reply.trim();
-								if (candidate
-									&& candidate !== AUTONOMOUS_QUIET_TOKEN
-									&& !candidate.includes(AUTONOMOUS_QUIET_TOKEN)
-									&& candidate.length <= 500) {
-									optionalMessage = candidate;
-								}
-							}
-						} catch {
-							// Invalid optional comments are treated as silence.
+						if (typeof decision.reply === "string") {
+							optionalMessage = decision.reply.trim();
 						}
+						} catch {
+							optionalMessage = modelText;
+						}
+					} else {
+						// Plain natural language is also valid because this event has no action payload.
+						optionalMessage = modelText;
 					}
-
+					if (optionalMessage.includes(AUTONOMOUS_QUIET_TOKEN)) {
+						optionalMessage = "";
+					} else if (optionalMessage) {
+						optionalMessage = enforceWordLimit(optionalMessage, 60);
+					}
 					const latest = await this.ctx.storage.get<StoredVisionSnapshot>("latest-vision");
 					const currentMoment = await this.ctx.storage.get<PendingVisibilityMoment>("pending-visibility-moment");
 					const latestVisible = (latest?.snapshot.players.length ?? 0) > 0;
