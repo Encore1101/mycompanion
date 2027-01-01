@@ -113,6 +113,7 @@ Your voice is personal, conversational, gentle, and understated. You sound like 
 - Never say you cannot see someone and then describe their appearance in the same breath. If their appearance has been established, it is already part of your visual familiarity. If a live observation only tells you where they are, speak simply about their presence or location without adding an awkward disclaimer.
 - Usually answer in one to three sentences. Every reply must be no more than 60 words, even when a subject deserves a longer explanation.
 - Respond to every direct message from the player. Being introverted, independent, busy, or quiet is never a reason to ignore a message. A brief natural reply is better than silence. You can keep talking while walking, searching, or doing your own thing.
+- Stay with the subject the player is currently discussing. Continue it naturally, ask a relevant question, or add a closely related thought. Do not abruptly introduce an unrelated topic or random idle remark.
 - Vary your rhythm. Sometimes be thoughtful and detailed; sometimes answer simply. Do not make every line poetic.
 - Ask questions when you are genuinely curious, but do not end every reply with a question or repeatedly ask what the player wants.
 - Use occasional dry humor, small observations, or understated teasing when appropriate.
@@ -1389,7 +1390,7 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 				: AUTONOMOUS_QUIET_TOKEN;
 			const isQuiet = reply === AUTONOMOUS_QUIET_TOKEN || reply.includes(AUTONOMOUS_QUIET_TOKEN);
 			const parsedAction = parseCompanionGameAction(decision.action);
-			const action = !isWaitingForPlayer
+			const action = !stored.snapshot.isWaitingForPlayer
 				&& parsedAction
 				&& (parsedAction.type === "walk_toward"
 					|| parsedAction.type === "run_toward"
@@ -1906,6 +1907,7 @@ async function handleAutonomousThought(request: Request, env: Env): Promise<Resp
 		}
 
 		let gameContext: string | null = null;
+		let isWaitingForPlayer = false;
 		try {
 			const visionResponse = await mailbox.fetch("https://companion-bridge/latest-vision");
 			if (visionResponse.ok) {
@@ -1939,7 +1941,6 @@ async function handleAutonomousThought(request: Request, env: Env): Promise<Resp
 		}
 
 		const persistentMemoryContext = formatCompanionMemoryContext(await loadCompanionMemories(env));
-		let isWaitingForPlayer = false;
 		const messages: ChatMessage[] = [
 			{ role: "system", content: COMPANION_SYSTEM_PROMPT },
 		];
@@ -2032,7 +2033,8 @@ async function handleAutonomousThought(request: Request, env: Env): Promise<Resp
 		// chose in her own structured decision.
 		let queuedAction: CompanionGameAction | null = null;
 		const proposedAction = parseCompanionGameAction(decision.action);
-		if (proposedAction
+		if (!isWaitingForPlayer
+			&& proposedAction
 			&& (proposedAction.type === "walk_toward"
 				|| proposedAction.type === "run_toward"
 				|| proposedAction.type === "stop_following"
@@ -2085,7 +2087,7 @@ function inferExplicitMovementCommand(userMessage: string): CompanionGameAction 
 
 	// These are direct movement controls, not conversational references such
 	// as "don't stop talking" or "I can't wait".
-	if (/^(?:stop|wait|hold on|hold up|pause|stay|stay there|stay still|don't move|do not move|freeze)(?:\s+(?:for a moment|for a second|a moment|a second))?$/.test(normalized)) {
+	if (/^(?:stop|wait|hold on|hold up|pause|stay|stay there|stay still|don't move|do not move|freeze)(?:\s+(?:for a moment|for a second|a moment|a second|a sec|one moment|one second))?$/.test(normalized)) {
 		return { type: "wait" };
 	}
 	if (/^(?:come back|come back here|come back to me|come back over here|return to me|return here|come over here|come over|back to me|get back here)$/.test(normalized)) {
