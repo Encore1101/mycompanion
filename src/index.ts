@@ -902,27 +902,25 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 			return jsonResponse({ ok: true, messages: stored.messages.slice(-MAX_RECENT_CONVERSATION_MESSAGES) });
 		}
 
-		if (url.pathname === "/sync-conversation" || url.pathname === "/append-conversation") {
+		if (url.pathname === "/append-conversation") {
 			if (request.method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
 			const body = await request.json() as { messages?: unknown; message?: unknown };
-			const incoming = url.pathname === "/sync-conversation"
-				? readConversationMessages(body.messages)
-				: readConversationMessages([body.message]);
-			if (url.pathname === "/append-conversation" && incoming.length === 0) {
-				return jsonResponse({ error: "Invalid conversation message." }, 400);
-			}
+			const incoming = readConversationMessages(
+				Array.isArray(body.messages) ? body.messages : [body.message],
+			);
+			if (incoming.length === 0) return jsonResponse({ error: "Invalid conversation message." }, 400);
 			const now = Date.now();
 			const stored = await this.ctx.storage.get<StoredConversationContext>(RECENT_CONVERSATION_STORAGE_KEY);
 			const existing = stored && now - stored.updatedAt <= RECENT_CONVERSATION_TTL_MS
 				? stored.messages
 				: [];
 			const messages = mergeConversationMessages(existing, incoming);
-			if (messages.length > 0) {
-				await this.ctx.storage.put<StoredConversationContext>(RECENT_CONVERSATION_STORAGE_KEY, { messages, updatedAt: now });
-			}
+			await this.ctx.storage.put<StoredConversationContext>(RECENT_CONVERSATION_STORAGE_KEY, {
+				messages,
+				updatedAt: now,
+			});
 			return jsonResponse({ ok: true, messages });
 		}
-
 		if (url.pathname === "/enqueue-action") {
 			if (request.method !== "POST") {
 				return jsonResponse({ error: "Method not allowed." }, 405);
@@ -1863,40 +1861,41 @@ async function updateCompanionMemories(
 	}
 }
 
-async function syncRecentConversation(
+async function loadRecentConversation(
 	env: Env,
-	messages: CompanionMessage[],
+	fallback: CompanionMessage[] = [],
 ): Promise<CompanionMessage[]> {
 	try {
 		const mailboxId = env.COMPANION_BRIDGE.idFromName("kuroha-main");
 		const mailbox = env.COMPANION_BRIDGE.get(mailboxId);
-		const response = await mailbox.fetch("https://companion-bridge/sync-conversation", {
-			method: "POST",
-			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ messages: messages.slice(-MAX_RECENT_CONVERSATION_MESSAGES) }),
-		});
-		if (!response.ok) return messages.slice(-MAX_RECENT_CONVERSATION_MESSAGES);
+		const response = await mailbox.fetch("https://companion-bridge/conversation-context");
+		if (!response.ok) return fallback.slice(-MAX_RECENT_CONVERSATION_MESSAGES);
 		const result = await response.json() as { messages?: unknown };
-		const synced = readConversationMessages(result.messages);
-		return synced.length > 0 ? synced : messages.slice(-MAX_RECENT_CONVERSATION_MESSAGES);
+		const messages = readConversationMessages(result.messages);
+		return messages.length > 0 ? messages : fallback.slice(-MAX_RECENT_CONVERSATION_MESSAGES);
 	} catch (error) {
-		console.warn("Could not sync Kuroha's short-term conversation context:", error);
-		return messages.slice(-MAX_RECENT_CONVERSATION_MESSAGES);
+		console.warn("Could not load Kuroha's short-term conversation context:", error);
+		return fallback.slice(-MAX_RECENT_CONVERSATION_MESSAGES);
 	}
 }
 
-async function appendRecentConversationMessage(env: Env, message: CompanionMessage): Promise<void> {
+async function appendRecentConversationMessages(env: Env, messages: CompanionMessage[]): Promise<void> {
+	if (messages.length === 0) return;
 	try {
 		const mailboxId = env.COMPANION_BRIDGE.idFromName("kuroha-main");
 		const mailbox = env.COMPANION_BRIDGE.get(mailboxId);
 		await mailbox.fetch("https://companion-bridge/append-conversation", {
 			method: "POST",
 			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ message }),
+			body: JSON.stringify({ messages: messages.slice(-MAX_RECENT_CONVERSATION_MESSAGES) }),
 		});
 	} catch (error) {
 		console.warn("Could not append to Kuroha's short-term conversation context:", error);
 	}
+}
+
+async function appendRecentConversationMessage(env: Env, message: CompanionMessage): Promise<void> {
+	await appendRecentConversationMessages(env, [message]);
 }
 
 function enforceWordLimit(value: string, maximum = 60): string {
@@ -2009,7 +2008,11 @@ async function handleAutonomousThought(request: Request, env: Env): Promise<Resp
 	}
 
 	try {
-		const recentHistory = await syncRecentConversation(env, history);
+		let recentHistory = await loadRecentConversation(env, history);
+		if (recentHistory.length === 0 && history.length > 0) {
+			await appendRecentConversationMessages(env, history);
+			recentHistory = await loadRecentConversation(env, history);
+		}
 		const mailboxId = env.COMPANION_BRIDGE.idFromName("kuroha-main");
 		const mailbox = env.COMPANION_BRIDGE.get(mailboxId);
 		const claimResponse = await mailbox.fetch("https://companion-bridge/claim-initiative", {
@@ -2259,8 +2262,13 @@ async function handleCompanionRequest(request: Request, env: Env, persistMemorie
 	}
 
 	try {
-		const sharedConversation = await syncRecentConversation(env, parsedMessages);
 		const latestUserMessage = parsedMessages[parsedMessages.length - 1];
+		const existingConversation = await loadRecentConversation(env);
+		await appendRecentConversationMessages(
+			env,
+			existingConversation.length > 0 ? [latestUserMessage] : parsedMessages,
+		);
+		const sharedConversation = await loadRecentConversation(env, parsedMessages);
 		const sharedLastMessage = sharedConversation[sharedConversation.length - 1];
 		const conversationHistory = sharedLastMessage
 			&& latestUserMessage
