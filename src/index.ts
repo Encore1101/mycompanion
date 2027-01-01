@@ -814,6 +814,7 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 					await transaction.delete("pending");
 					await transaction.delete("pending-actions");
 					await transaction.delete("search-observations");
+					await transaction.delete("player-waiting");
 				});
 				return jsonResponse({
 					ok: true,
@@ -851,7 +852,8 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 				return jsonResponse({ error: "Method not allowed." }, 405);
 			}
 
-			const body = await request.json() as { action?: unknown };
+			const body = await request.json() as { action?: unknown; source?: unknown };
+			const source = body.source === "autonomous" ? "autonomous" : "player";
 			const action = parseCompanionGameAction(body?.action);
 			if (!action) {
 				return jsonResponse({ error: "Unsupported game action." }, 400);
@@ -859,6 +861,11 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 
 			const now = Date.now();
 			const queued = await this.ctx.storage.transaction(async (transaction) => {
+				const playerWaiting = await transaction.get<boolean>("player-waiting") ?? false;
+				if (source === "autonomous" && playerWaiting) {
+					return null;
+				}
+
 				const existing = await transaction.get<QueuedCompanionAction[]>("pending-actions") ?? [];
 				const fresh = existing.filter((item) => item.expiresAt > now);
 				const item: QueuedCompanionAction = {
@@ -871,9 +878,22 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 				if (action.type === "wait" || action.type === "stop_moving") {
 					// A stop/wait command is urgent: discard stale movement
 					// requests and put the pause at the front of the mailbox.
+					await transaction.put("player-waiting", true);
 					await transaction.put("pending-actions", [item]);
 					await transaction.delete("search-observations");
 					return item;
+				}
+
+				if (source === "player" && (
+					action.type === "walk_to_edge"
+					|| action.type === "move_to_center"
+					|| action.type === "come_closer"
+					|| action.type === "follow_player"
+					|| action.type === "search_for_player"
+					|| action.type === "walk_toward"
+					|| action.type === "run_toward"
+				)) {
+					await transaction.put("player-waiting", false);
 				}
 
 				if (fresh.length >= MAX_PENDING_ACTIONS) {
@@ -1002,6 +1022,7 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 					await transaction.delete("pending");
 					await transaction.delete("pending-actions");
 					await transaction.delete("search-observations");
+					await transaction.delete("player-waiting");
 					await transaction.delete("pending-visibility-moment");
 					await transaction.delete("last-initiative-claim-at");
 				}
@@ -1413,6 +1434,7 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 			if (!latest
 				|| Date.now() - latest.receivedAt > MAX_VISION_AGE_MS
 				|| latest.snapshot.players.length > 0
+				|| latest.snapshot.isWaitingForPlayer
 				|| latest.unseenSince !== stored.unseenSince) {
 				if (latest?.snapshot.players.length) {
 					await this.ctx.storage.deleteAlarm();
@@ -1431,6 +1453,9 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 			}
 
 			const queued = await this.ctx.storage.transaction(async (transaction) => {
+				const playerWaiting = await transaction.get<boolean>("player-waiting") ?? false;
+				if (playerWaiting) return false;
+
 				const pending = await transaction.get<QueuedCompanionAction[]>("pending-actions") ?? [];
 				const freshPending = pending.filter((item) => item.expiresAt > now);
 				if (action) {
@@ -2042,7 +2067,7 @@ async function handleAutonomousThought(request: Request, env: Env): Promise<Resp
 			const enqueueResponse = await mailbox.fetch("https://companion-bridge/enqueue-action", {
 				method: "POST",
 				headers: { "content-type": "application/json" },
-				body: JSON.stringify({ action: proposedAction }),
+				body: JSON.stringify({ action: proposedAction, source: "autonomous" }),
 			});
 			if (enqueueResponse.ok) {
 				const enqueueResult = await enqueueResponse.json() as { queued?: boolean };
@@ -2305,7 +2330,7 @@ async function handleCompanionRequest(request: Request, env: Env, persistMemorie
 			const enqueueResponse = await actionMailbox.fetch("https://companion-bridge/enqueue-action", {
 				method: "POST",
 				headers: { "content-type": "application/json" },
-				body: JSON.stringify({ action: acceptedAction }),
+				body: JSON.stringify({ action: acceptedAction, source: "player" }),
 			});
 			if (enqueueResponse.ok) {
 				const enqueueResult = await enqueueResponse.json() as { queued?: boolean };
