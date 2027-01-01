@@ -1,11 +1,10 @@
 /**
  * Kuroha's private external conversation page.
  *
- * The page keeps the visible transcript in memory. A rolling eight-message
- * context is shared temporarily through the Companion Durable Object so
- * webchat, Roblox events, and autonomous decisions stay in sync; it expires
- * after 30 minutes without activity. Kuroha's selected long-term memories
- * are stored separately.
+ * The visible transcript exists only for the current page session.
+ * Every fresh unlock clears short-term conversation context and queued search
+ * messages before starting; refreshing the page starts a blank conversation.
+ * Kuroha's selected long-term personal memories are stored separately.
  */
 const unlockPanel = document.getElementById("unlock-panel");
 const companionPanel = document.getElementById("companion-panel");
@@ -388,42 +387,32 @@ async function sendBridgeTest() {
   }
 }
 
-async function restoreConversationContext() {
-  if (!accessPassphrase) return;
+async function resetConversationContextForNewPageSession() {
+  if (!accessPassphrase) {
+    throw new Error("The page session is not authenticated.");
+  }
 
-  try {
-    const response = await fetch("/api/companion/context", {
-      method: "GET",
-      headers: { Authorization: `Bearer ${accessPassphrase}` },
-      cache: "no-store",
-    });
-    if (!response.ok) return;
+  const response = await fetch("/api/companion/reset-context", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${accessPassphrase}` },
+    cache: "no-store",
+  });
+  const result = await response.json().catch(() => ({}));
 
-    const result = await response.json().catch(() => ({}));
-    if (!Array.isArray(result.messages)) return;
+  if (!response.ok || result.cleared !== true) {
+    throw new Error(
+      typeof result.error === "string"
+        ? result.error
+        : "Could not start a fresh conversation.",
+    );
+  }
 
-    conversationContext = result.messages
-      .filter((message) =>
-        (message?.role === "user" || message?.role === "assistant")
-        && typeof message.content === "string"
-        && message.content.trim(),
-      )
-      .slice(-8)
-      .map((message) => ({ role: message.role, content: message.content.trim() }));
-
-    for (const row of chatHistory.querySelectorAll(".message-row")) {
-      row.remove();
-    }
-    if (conversationContext.length === 0) {
-      if (emptyState && !emptyState.isConnected) chatHistory.prepend(emptyState);
-      return;
-    }
-
-    for (const message of conversationContext) {
-      appendMessage(message.role, message.content);
-    }
-  } catch (error) {
-    console.warn("Could not restore Kuroha's recent conversation:", error);
+  conversationContext = [];
+  for (const row of chatHistory.querySelectorAll(".message-row")) {
+    row.remove();
+  }
+  if (emptyState && !emptyState.isConnected) {
+    chatHistory.prepend(emptyState);
   }
 }
 
@@ -452,12 +441,12 @@ async function unlock(event) {
     }
 
     accessPassphrase = candidate;
+    await resetConversationContextForNewPageSession();
     accessInput.value = "";
     unlockPanel.hidden = true;
     companionPanel.hidden = false;
     setGameRunning(false);
     gameAwarenessStatus.textContent = "Game: waiting for Roblox...";
-    await restoreConversationContext();
     startGameAwarenessPolling();
     startAutonomousSpeech();
     focusComposerOnDesktop();
