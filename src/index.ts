@@ -1326,33 +1326,59 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 					} else if (optionalMessage) {
 						optionalMessage = enforceWordLimit(optionalMessage, 60);
 					}
-					const latest = await this.ctx.storage.get<StoredVisionSnapshot>("latest-vision");
 					const currentMoment = await this.ctx.storage.get<PendingVisibilityMoment>("pending-visibility-moment");
-					const latestVisible = (latest?.snapshot.players.length ?? 0) > 0;
-					const latestStillMatches = pendingMoment.kind === "found"
-						? latestVisible
-						: !latestVisible;
 
 					if (currentMoment?.id === pendingMoment.id) {
 						await this.ctx.storage.transaction(async (transaction) => {
 							const current = await transaction.get<PendingVisibilityMoment>("pending-visibility-moment");
 							if (current?.id !== pendingMoment?.id) return;
-							await transaction.delete("pending-visibility-moment");
-							if (!optionalMessage || !latest || !latestStillMatches
-								|| Date.now() - latest.receivedAt > MAX_VISION_AGE_MS) return;
 
-							const observations = await transaction.get<QueuedSearchObservation[]>("search-observations") ?? [];
-							const freshObservations = observations.filter((item) => now - item.createdAt <= SEARCH_OBSERVATION_TTL_MS);
-							if (freshObservations.length < MAX_PENDING_SEARCH_OBSERVATIONS) {
-								freshObservations.push({
-									id: crypto.randomUUID(),
-									createdAt: now,
-									message: optionalMessage,
-								});
-								await transaction.put("search-observations", freshObservations);
-							}
-							const conversation = await transaction.get<StoredConversationContext>(RECENT_CONVERSATION_STORAGE_KEY);
-						const currentMessages = conversation && now - conversation.updatedAt <= RECENT_CONVERSATION_TTL_MS
+							const latestVision = await transaction.get<StoredVisionSnapshot>("latest-vision");
+						if (!latestVision || Date.now() - latestVision.receivedAt > MAX_VISION_AGE_MS) {
+							await transaction.put<PendingVisibilityMoment>( "pending-visibility-moment", {
+								...current,
+								dueAt: Date.now() + 10_000,
+							});
+							return;
+						}
+
+						// Seeing the player again cancels the check-in. It is not a
+						// reason to speak as though they are still missing.
+						if (latestVision.snapshot.players.length > 0) {
+							await transaction.delete("pending-visibility-moment");
+							return;
+						}
+
+						// If the model did not produce visible language, retry the same
+						// event later instead of silently consuming it.
+						if (!optionalMessage) {
+							await transaction.put<PendingVisibilityMoment>("pending-visibility-moment", {
+								...current,
+								dueAt: Date.now() + 30_000,
+							});
+							return;
+						}
+
+						await transaction.delete("pending-visibility-moment");
+						const observations = await transaction.get<QueuedSearchObservation[]>("search-observations") ?? [];
+						const freshObservations = observations.filter(
+							(item) => Date.now() - item.createdAt <= SEARCH_OBSERVATION_TTL_MS,
+						);
+						// Preserve delivery of the latest meaningful message even if
+						// older unclaimed observations have filled the small queue.
+						freshObservations.push({
+							id: crypto.randomUUID(),
+							createdAt: Date.now(),
+							message: optionalMessage,
+						});
+						await transaction.put(
+							"search-observations",
+							freshObservations.slice(-MAX_PENDING_SEARCH_OBSERVATIONS),
+						);
+
+						const conversation = await transaction.get<StoredConversationContext>(RECENT_CONVERSATION_STORAGE_KEY);
+						const currentMessages = conversation
+							&& Date.now() - conversation.updatedAt <= RECENT_CONVERSATION_TTL_MS
 							? conversation.messages
 							: [];
 						const messages = mergeConversationMessages(currentMessages, [{
@@ -1361,11 +1387,10 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 						}]);
 						await transaction.put<StoredConversationContext>(RECENT_CONVERSATION_STORAGE_KEY, {
 							messages,
-							updatedAt: now,
+							updatedAt: Date.now(),
 						});
 						});
 					}
-
 					const latestAfterComment = await this.ctx.storage.get<StoredVisionSnapshot>("latest-vision");
 					const pendingAfterComment = await this.ctx.storage.get<PendingVisibilityMoment>("pending-visibility-moment");
 					const nextTimes: number[] = [];
@@ -1871,8 +1896,7 @@ async function loadRecentConversation(
 		const response = await mailbox.fetch("https://companion-bridge/conversation-context");
 		if (!response.ok) return fallback.slice(-MAX_RECENT_CONVERSATION_MESSAGES);
 		const result = await response.json() as { messages?: unknown };
-		const messages = readConversationMessages(result.messages);
-		return messages.length > 0 ? messages : fallback.slice(-MAX_RECENT_CONVERSATION_MESSAGES);
+		return readConversationMessages(result.messages);
 	} catch (error) {
 		console.warn("Could not load Kuroha's short-term conversation context:", error);
 		return fallback.slice(-MAX_RECENT_CONVERSATION_MESSAGES);
