@@ -2612,6 +2612,16 @@ export default {
 			});
 		}
 
+		if (url.pathname === "/api/companion/context") {
+			if (request.method !== "GET") return jsonResponse({ error: "Method not allowed." }, 405);
+			if (!isAuthorized(request, env.KUROHA_CHAT_PASSWORD)) {
+				return jsonResponse({ error: "Unauthorized." }, 401);
+			}
+			const mailboxId = env.COMPANION_BRIDGE.idFromName("kuroha-main");
+			const mailbox = env.COMPANION_BRIDGE.get(mailboxId);
+			return mailbox.fetch("https://companion-bridge/conversation-context");
+		}
+
 		if (url.pathname === "/api/companion/initiative") {
 			if (request.method !== "POST") {
 				return jsonResponse({ error: "Method not allowed." }, 405);
