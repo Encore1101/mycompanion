@@ -560,7 +560,7 @@ Allowed actions:
 - walk_toward or run_toward with direction left, right, forward, backward, forward_left, forward_right, backward_left, backward_right, or toward_center. These directions are relative to Kuroha's own facing.
 - turn_away, face_player, turn_left, turn_right, turn_180, turn_360, jump, or stop_moving.
 
-For find/search requests: the player may be hiding and therefore not visible. Do not use hidden player coordinates or claim to know where they are. Search means physically turning to look in different directions and moving around the platform. For "find me", select search_for_player if Kuroha accepts, not follow_player or come_closer.
+For player-search requests, the player may be hiding and therefore not visible. Do not use hidden player coordinates or claim to know where they are. Searching means physically turning to look in different directions and moving around the platform. When Kuroha accepts an intent to locate the hidden player, select search_for_player rather than follow_player or come_closer.
 
 Choose at most one action. Never invent coordinates or unsupported action types. If no action is clearly accepted, return {"action":null}.`;const MAX_BODY_CHARS = 12_000;
 const MAX_MESSAGES = 10;
