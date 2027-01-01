@@ -909,15 +909,18 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 				Array.isArray(body.messages) ? body.messages : [body.message],
 			);
 			if (incoming.length === 0) return jsonResponse({ error: "Invalid conversation message." }, 400);
-			const now = Date.now();
-			const stored = await this.ctx.storage.get<StoredConversationContext>(RECENT_CONVERSATION_STORAGE_KEY);
-			const existing = stored && now - stored.updatedAt <= RECENT_CONVERSATION_TTL_MS
-				? stored.messages
-				: [];
-			const messages = mergeConversationMessages(existing, incoming);
-			await this.ctx.storage.put<StoredConversationContext>(RECENT_CONVERSATION_STORAGE_KEY, {
-				messages,
-				updatedAt: now,
+			const messages = await this.ctx.storage.transaction(async (transaction) => {
+				const now = Date.now();
+				const stored = await transaction.get<StoredConversationContext>(RECENT_CONVERSATION_STORAGE_KEY);
+				const existing = stored && now - stored.updatedAt <= RECENT_CONVERSATION_TTL_MS
+					? stored.messages
+					: [];
+				const merged = mergeConversationMessages(existing, incoming);
+				await transaction.put<StoredConversationContext>(RECENT_CONVERSATION_STORAGE_KEY, {
+					messages: merged,
+					updatedAt: now,
+				});
+				return merged;
 			});
 			return jsonResponse({ ok: true, messages });
 		}
