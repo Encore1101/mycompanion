@@ -628,6 +628,54 @@ type QueuedSearchObservation = {
 	message: string;
 };
 
+const RECENT_CONVERSATION_STORAGE_KEY = "recent-conversation";
+const RECENT_CONVERSATION_TTL_MS = 30 * 60_000;
+const MAX_RECENT_CONVERSATION_MESSAGES = 8;
+
+type StoredConversationContext = {
+	messages: CompanionMessage[];
+	updatedAt: number;
+};
+
+function readConversationMessages(value: unknown): CompanionMessage[] {
+	if (!Array.isArray(value)) return [];
+	const messages: CompanionMessage[] = [];
+	for (const item of value.slice(-MAX_RECENT_CONVERSATION_MESSAGES)) {
+		if (!item || typeof item !== "object") continue;
+		const candidate = item as { role?: unknown; content?: unknown };
+		if ((candidate.role !== "user" && candidate.role !== "assistant")
+			|| typeof candidate.content !== "string"
+			|| !candidate.content.trim()
+			|| candidate.content.length > MAX_MESSAGE_CHARS) continue;
+		messages.push({ role: candidate.role, content: candidate.content.trim() });
+	}
+	return messages;
+}
+
+function sameConversationMessage(a: CompanionMessage, b: CompanionMessage): boolean {
+	return a.role === b.role && a.content === b.content;
+}
+
+function mergeConversationMessages(existing: CompanionMessage[], incoming: CompanionMessage[]): CompanionMessage[] {
+	if (incoming.length === 0) return existing.slice(-MAX_RECENT_CONVERSATION_MESSAGES);
+	const maxOverlap = Math.min(existing.length, incoming.length);
+	for (let overlap = maxOverlap; overlap > 0; overlap -= 1) {
+		const suffix = existing.slice(-overlap);
+		const prefix = incoming.slice(0, overlap);
+		if (suffix.every((message, index) => sameConversationMessage(message, prefix[index]))) {
+			return [...existing, ...incoming.slice(overlap)].slice(-MAX_RECENT_CONVERSATION_MESSAGES);
+		}
+	}
+	if (incoming.length === 1) {
+		const latest = existing[existing.length - 1];
+		if (latest && sameConversationMessage(latest, incoming[0])) {
+			return existing.slice(-MAX_RECENT_CONVERSATION_MESSAGES);
+		}
+		return [...existing, incoming[0]].slice(-MAX_RECENT_CONVERSATION_MESSAGES);
+	}
+	return incoming.slice(-MAX_RECENT_CONVERSATION_MESSAGES);
+}
+
 type CompanionMemoryKind =
 	| "player_preference"
 	| "player_fact"
@@ -847,6 +895,37 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 			});
 		}
 
+		if (url.pathname === "/conversation-context") {
+			if (request.method !== "GET") return jsonResponse({ error: "Method not allowed." }, 405);
+			const stored = await this.ctx.storage.get<StoredConversationContext>(RECENT_CONVERSATION_STORAGE_KEY);
+			if (!stored || Date.now() - stored.updatedAt > RECENT_CONVERSATION_TTL_MS) {
+				if (stored) await this.ctx.storage.delete(RECENT_CONVERSATION_STORAGE_KEY);
+				return jsonResponse({ ok: true, messages: [] });
+			}
+			return jsonResponse({ ok: true, messages: stored.messages.slice(-MAX_RECENT_CONVERSATION_MESSAGES) });
+		}
+
+		if (url.pathname === "/sync-conversation" || url.pathname === "/append-conversation") {
+			if (request.method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
+			const body = await request.json() as { messages?: unknown; message?: unknown };
+			const incoming = url.pathname === "/sync-conversation"
+				? readConversationMessages(body.messages)
+				: readConversationMessages([body.message]);
+			if (url.pathname === "/append-conversation" && incoming.length === 0) {
+				return jsonResponse({ error: "Invalid conversation message." }, 400);
+			}
+			const now = Date.now();
+			const stored = await this.ctx.storage.get<StoredConversationContext>(RECENT_CONVERSATION_STORAGE_KEY);
+			const existing = stored && now - stored.updatedAt <= RECENT_CONVERSATION_TTL_MS
+				? stored.messages
+				: [];
+			const messages = mergeConversationMessages(existing, incoming);
+			if (messages.length > 0) {
+				await this.ctx.storage.put<StoredConversationContext>(RECENT_CONVERSATION_STORAGE_KEY, { messages, updatedAt: now });
+			}
+			return jsonResponse({ ok: true, messages });
+		}
+
 		if (url.pathname === "/enqueue-action") {
 			if (request.method !== "POST") {
 				return jsonResponse({ error: "Method not allowed." }, 405);
@@ -937,6 +1016,18 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 					message: body.message.trim(),
 				});
 				await transaction.put("search-observations", fresh);
+				const conversation = await transaction.get<StoredConversationContext>(RECENT_CONVERSATION_STORAGE_KEY);
+				const existingMessages = conversation && now - conversation.updatedAt <= RECENT_CONVERSATION_TTL_MS
+					? conversation.messages
+					: [];
+				const messages = mergeConversationMessages(existingMessages, [{
+					role: "assistant",
+					content: body.message.trim(),
+				}]);
+				await transaction.put<StoredConversationContext>(RECENT_CONVERSATION_STORAGE_KEY, {
+					messages,
+					updatedAt: now,
+				});
 				return true;
 			});
 
@@ -1046,21 +1137,17 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 					}
 				}
 
-				// Visibility changes do not automatically become spoken messages.
-				// Sometimes Kuroha notices silently; sometimes she may comment later.
-				if (wasVisible !== isVisible) {
+				// A sustained loss of sight is a meaningful conversational event.
+				// Schedule one AI-authored check-in and cancel it if the player reappears.
+				if (wasVisible && !isVisible) {
+					await transaction.put<PendingVisibilityMoment>("pending-visibility-moment", {
+						id: crypto.randomUUID(),
+						kind: "lost",
+						createdAt: receivedAt,
+						dueAt: receivedAt + 25_000,
+					});
+				} else if (isVisible && !wasVisible) {
 					await transaction.delete("pending-visibility-moment");
-					if (Math.random() < VISIBILITY_MOMENT_CHANCE) {
-						const moment: PendingVisibilityMoment = {
-							id: crypto.randomUUID(),
-							kind: isVisible ? "found" : "lost",
-							createdAt: receivedAt,
-							dueAt: receivedAt
-								+ VISIBILITY_MOMENT_MIN_DELAY_MS
-								+ Math.floor(Math.random() * VISIBILITY_MOMENT_DELAY_RANGE_MS),
-						};
-						await transaction.put("pending-visibility-moment", moment);
-					}
 				}
 
 				await transaction.put<StoredVisionSnapshot>("latest-vision", {
@@ -1125,18 +1212,20 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 			if (!stored) return;
 
 			const currentlyVisible = stored.snapshot.players.length > 0;
+			const conversationRecord = await this.ctx.storage.get<StoredConversationContext>(RECENT_CONVERSATION_STORAGE_KEY);
+			const recentConversation = conversationRecord
+				&& now - conversationRecord.updatedAt <= RECENT_CONVERSATION_TTL_MS
+				? conversationRecord.messages.slice(-MAX_RECENT_CONVERSATION_MESSAGES)
+				: [];
+			if (conversationRecord && recentConversation.length === 0) {
+				await this.ctx.storage.delete(RECENT_CONVERSATION_STORAGE_KEY);
+			}
 			const persistentMemoryContext = formatCompanionMemoryContext(
 				await this.ctx.storage.get<CompanionMemoryItem[]>("companion-memories") ?? [],
 			);
 			let pendingMoment = await this.ctx.storage.get<PendingVisibilityMoment>("pending-visibility-moment");
-			// Older versions could queue optional visibility comments. Clear them:
-			// Kuroha now keeps to the active topic rather than adding side remarks.
-			if (pendingMoment) {
-				await this.ctx.storage.delete("pending-visibility-moment");
-				pendingMoment = null;
-			}
 
-			// A loss/found reaction, when one was randomly selected, waits first.
+			// A sustained loss-of-sight check-in is considered before later absence decisions.
 			// Kuroha then decides whether she actually wants to say anything.
 			if (pendingMoment && pendingMoment.dueAt <= now) {
 				const momentStillMatches = pendingMoment.kind === "found"
@@ -1189,15 +1278,15 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 							...(persistentMemoryContext
 								? [{ role: "system" as const, content: persistentMemoryContext }]
 								: []),
+							...recentConversation,
 							{
 								role: "system",
 								content: "LATEST GAME PERCEPTION — AUTHORITATIVE FOR THIS MOMENT.\n" + gameContext,
 							},
 							{
 								role: "system",
-								content: "A small visibility change happened a little while ago. " + momentDescription
-									+ " You do not need to announce it or explain what happened. It is completely natural to say nothing and carry on. If a quiet, personal remark genuinely occurs to you, you may say it now. Do not sound alarmed, do not use a canned announcement, and do not claim anything beyond the latest perception. Return ONLY JSON: {\"reply\":\"one short natural remark\",\"action\":null} or {\"reply\":\""
-									+ AUTONOMOUS_QUIET_TOKEN + "\",\"action\":null}. Never choose a movement action for this moment.",
+								content: "You have not seen the player for a little while. " + momentDescription
+									+ " This is directly relevant to your shared presence, not an unrelated idle topic. Say one brief, sincere thing that naturally acknowledges you have not seen them and wonder whether they are alright or nearby. Let your actual mood shape how concerned you sound: gentle and low-key if relaxed, more openly worried if concern has built. Do not claim to know where they are, imply they are far away, or become melodramatic. Speak in your own words, not a canned phrase. Use the recent conversation as context. Do not choose a movement action for this moment. Return ONLY JSON with a short spoken reply and action null.",
 							},
 							{
 								role: "user",
@@ -1266,6 +1355,18 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 								});
 								await transaction.put("search-observations", freshObservations);
 							}
+							const conversation = await transaction.get<StoredConversationContext>(RECENT_CONVERSATION_STORAGE_KEY);
+						const currentMessages = conversation && now - conversation.updatedAt <= RECENT_CONVERSATION_TTL_MS
+							? conversation.messages
+							: [];
+						const messages = mergeConversationMessages(currentMessages, [{
+							role: "assistant",
+							content: optionalMessage,
+						}]);
+						await transaction.put<StoredConversationContext>(RECENT_CONVERSATION_STORAGE_KEY, {
+							messages,
+							updatedAt: now,
+						});
 						});
 					}
 
@@ -1362,6 +1463,7 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 					...(persistentMemoryContext
 						? [{ role: "system" as const, content: persistentMemoryContext }]
 						: []),
+					...recentConversation,
 					{
 						role: "system",
 						content: "LATEST GAME PERCEPTION — AUTHORITATIVE FOR THIS MOMENT.\n" + gameContext,
@@ -1480,6 +1582,18 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 						});
 						await transaction.put("search-observations", freshObservations);
 					}
+					const conversation = await transaction.get<StoredConversationContext>(RECENT_CONVERSATION_STORAGE_KEY);
+					const currentMessages = conversation && now - conversation.updatedAt <= RECENT_CONVERSATION_TTL_MS
+						? conversation.messages
+						: [];
+					const messages = mergeConversationMessages(currentMessages, [{
+						role: "assistant",
+						content: reply,
+					}]);
+					await transaction.put<StoredConversationContext>(RECENT_CONVERSATION_STORAGE_KEY, {
+						messages,
+						updatedAt: now,
+					});
 				}
 				return true;
 			});
