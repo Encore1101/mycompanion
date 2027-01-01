@@ -913,6 +913,16 @@ export class CompanionBridgeMailbox extends DurableObject<Env> {
 			return jsonResponse({ ok: true, messages: stored.messages.slice(-MAX_RECENT_CONVERSATION_MESSAGES) });
 		}
 
+		if (url.pathname === "/clear-conversation-context") {
+			if (request.method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
+			await this.ctx.storage.transaction(async (transaction) => {
+				await transaction.delete(RECENT_CONVERSATION_STORAGE_KEY);
+				// Do not replay a response from an earlier page session after refresh.
+				await transaction.delete("search-observations");
+			});
+			return jsonResponse({ ok: true, cleared: true });
+		}
+
 		if (url.pathname === "/append-conversation") {
 			if (request.method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
 			const body = await request.json() as { messages?: unknown; message?: unknown };
@@ -2654,6 +2664,18 @@ export default {
 			const mailboxId = env.COMPANION_BRIDGE.idFromName("kuroha-main");
 			const mailbox = env.COMPANION_BRIDGE.get(mailboxId);
 			return mailbox.fetch("https://companion-bridge/take-search-observations", {
+				method: "POST",
+			});
+		}
+
+		if (url.pathname === "/api/companion/reset-context") {
+			if (request.method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
+			if (!isAuthorized(request, env.KUROHA_CHAT_PASSWORD)) {
+				return jsonResponse({ error: "Unauthorized." }, 401);
+			}
+			const mailboxId = env.COMPANION_BRIDGE.idFromName("kuroha-main");
+			const mailbox = env.COMPANION_BRIDGE.get(mailboxId);
+			return mailbox.fetch("https://companion-bridge/clear-conversation-context", {
 				method: "POST",
 			});
 		}
